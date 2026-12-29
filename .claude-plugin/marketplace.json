@@ -4,7 +4,7 @@
   "owner": { "name": "Kiroku Solutions" },
   "plugins": [
     {
-      "name": "kiroku-skills",
+      "name": "musubi",
       "source": "./",
       "description": "Define a project in checkable documents with alpha, and build its pending work with delta"
     }

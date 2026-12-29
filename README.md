@@ -1,6 +1,9 @@
-# Kiroku-Skills
+# Musubi
 
 Two agent skills that keep what a project has agreed and what its code does in step.
+
+*Musubi* (結び) is Japanese for a tie or a bond. Here it ties the agreement to the code: `alpha` defines
+what is agreed, `delta` takes it to the code, and the `context/` folder is the knot between them.
 
 | Skill | What it does |
 |---|---|
@@ -55,8 +58,8 @@ Choose your agent. Each one installs `alpha` and `delta` together, because `delt
 Inside a session:
 
 ```text
-/plugin marketplace add Kiroku-Solutions/Kiroku-Skills
-/plugin install kiroku-skills@kiroku
+/plugin marketplace add Kiroku-Solutions/Musubi
+/plugin install musubi@kiroku
 /plugin install superpowers@claude-plugins-official
 /reload-plugins
 ```
@@ -65,7 +68,7 @@ To update, from a terminal, and then start a new session:
 
 ```bash
 claude plugin marketplace update kiroku
-claude plugin update kiroku-skills@kiroku
+claude plugin update musubi@kiroku
 ```
 
 ### Codex
@@ -73,8 +76,8 @@ claude plugin update kiroku-skills@kiroku
 From a terminal:
 
 ```bash
-codex plugin marketplace add Kiroku-Solutions/Kiroku-Skills
-codex plugin add kiroku-skills@kiroku
+codex plugin marketplace add Kiroku-Solutions/Musubi
+codex plugin add musubi@kiroku
 ```
 
 For superpowers, open `/plugins` inside Codex, search for it and install it. Start a new session
@@ -84,13 +87,13 @@ To update, refresh the marketplace and add the plugin again:
 
 ```bash
 codex plugin marketplace upgrade kiroku
-codex plugin add kiroku-skills@kiroku
+codex plugin add musubi@kiroku
 ```
 
 ### Antigravity CLI
 
 ```bash
-agy plugin install https://github.com/Kiroku-Solutions/Kiroku-Skills
+agy plugin install https://github.com/Kiroku-Solutions/Musubi
 agy plugin install https://github.com/obra/superpowers
 ```
 
@@ -145,7 +148,7 @@ To call a skill by name:
 
 | Agent | Command |
 |---|---|
-| Claude Code, plugin | `/kiroku-skills:alpha`, `/kiroku-skills:delta` |
+| Claude Code, plugin | `/musubi:alpha`, `/musubi:delta` |
 | Claude Code, links | `/alpha`, `/delta` |
 | Codex | Type `$` and choose the skill, or open `/skills` |
 | Antigravity CLI | `/alpha`, `/delta` |
