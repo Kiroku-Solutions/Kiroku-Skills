@@ -33,7 +33,9 @@ python <skill>/scripts/project_docs.py <context>
 
 Add `--project-root <project>` when the context is not `<project>/context`. It only reads. Each line
 is `DOC <copy> <commit> <fingerprint> <path>`, followed by what `cited`, `linked` or `used` it, and
-`BROKEN` marks a link to a file that does not exist.
+`BROKEN` marks a link to a file that does not exist. `context/superpowers/` holds the designs and plans
+that `delta` wrote for a context kept outside the project; there, `context/` stands for its real path
+and the copy is the one in its own repository.
 
 | Copy | Meaning |
 |---|---|
@@ -42,8 +44,9 @@ is `DOC <copy> <commit> <fingerprint> <path>`, followed by what `cited`, `linked
 | `changed` | Git holds an older version, not this one |
 | `none` | There is no copy |
 
-The script does not see a path that the code builds from pieces, nor a link from another repository
-or a website. Before proposing to delete a document, search for its file name and its folder too.
+`saved` counts this repository only, and a copy in any branch when Git has no `main` or `master`. The
+script does not see a path that the code builds from pieces, files over 1 MB, nor a link from another
+repository or a website. Before proposing to delete a document, search for its file name and its folder too.
 
 ## 2. Propose where each document goes
 
@@ -105,6 +108,8 @@ Then show, in one message:
    "These files have no copy: once deleted, they cannot be recovered." Run the inventory again to say
    whether the context is saved too: until it is, what was just absorbed has no copy either.
 4. **What still uses it**, if it is code, a test or CI.
+5. **The new `AGENTS.md`, if it changes, and each rule that needs a yes of its own**; see
+   [below](#rules-for-agents-and-agentsmd).
 
 Ask what to do with them: delete, keep, or back up first. The answer can be different for each file.
 
@@ -129,7 +134,9 @@ The order matters: if something interrupts you, nothing has been lost.
 
    `changed after it was compared` means that somebody edited it: do not delete that one, compare it
    again and ask again about it. `is still linked` or `is still cited`: fix the reference. A
-   `WARNING` stops nothing, as long as the user knew it when deciding.
+   `WARNING` stops nothing, as long as the user knew it when deciding. Delete only what that command
+   accepts: if a file drops out of the list, run it again without that file, because the ones that
+   stay may link the others.
 3. **Last, delete** the approved files, one by one and by name. Never delete a folder with anything in
    it that was not on the list.
 
@@ -146,7 +153,9 @@ The order matters: if something interrupts you, nothing has been lost.
 ```
 
 The text goes from `_(origen: docs/orders.md)_` to `_(origen: documento: docs/orders.md (51d67e5))_`,
-and `git show 51d67e5:docs/orders.md` brings the file back. If it had no copy, write only the path.
+and `git show 51d67e5:./docs/orders.md`, run in the project folder, brings the file back. If it had no
+copy, write the path and, in a few words, what it was: `docs/notes.md, meeting with the shops, no copy`.
+For `changed`, the commit holds an older version: cite it as if it had no copy.
 When the code proves the same thing, cite the code instead: the checker will keep watching it. An
 `implementado` requirement needs that, because it must cite a file that exists. If only the old
 document proved it, look for the proof in the code or correct the state.

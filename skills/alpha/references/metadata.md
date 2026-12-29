@@ -62,9 +62,9 @@ sources:
 Open the file before citing it, and cite the one that proves the statement, not one that is
 merely about the same subject.
 
-A file retired while consolidating is cited as a `document`, with its path and the last commit that
-holds it: `document: "docs/orders.md (51d67e5)"`, and `_(origen: documento: docs/orders.md (51d67e5))_`
-in the text. Without a copy in Git, only the path.
+A file retired while consolidating is cited as a `document`, with its path and the commit that
+holds the version you compared: `document: "docs/orders.md (51d67e5)"`, and `_(origen: documento: docs/orders.md (51d67e5))_`
+in the text. Without a copy of that version in Git, the path and a few words about what it was.
 
 ## Kinds and identifiers
 

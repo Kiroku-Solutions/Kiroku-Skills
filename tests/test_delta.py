@@ -81,7 +81,7 @@ class DeltaTests(unittest.TestCase):
         for text in ("Whoever works on the project decides; do not require a commit, and delete nothing "
                      "without a yes.", "keep them, delete them or back them up first", "squash",
                      "Do not ask while it is `parcial`", "git status --short -- <file>",
-                     "git log -1 --format=%h -- <file>"):
+                     "git ls-tree --name-only HEAD -- <file>"):
             with self.subTest(text):
                 self.assertIn(text, hand_over)
 

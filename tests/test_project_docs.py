@@ -117,6 +117,16 @@ class CopyTests(ProjectCase):
         self.write(root, "context/plan.md")
         self.assertEqual(context_copy(root / "context"), NONE)
 
+    def test_a_state_git_cannot_tell_is_not_called_saved(self):
+        root = self.repo({"docs/a.md": "x", "docs/b.md": "x", "context/plan.md": "x"})
+        git(root, "update-index", "--skip-worktree", "docs/a.md")
+        git(root, "update-index", "--assume-unchanged", "docs/b.md")
+        self.assertEqual([copies(root, ["docs/a.md", "docs/b.md"])[p][0]
+                          for p in ("docs/a.md", "docs/b.md")], [CHANGED, CHANGED])
+        (root / ".git/index").write_bytes(b"broken")
+        self.assertEqual(copies(root, ["docs/a.md"])["docs/a.md"][0], CHANGED)
+        self.assertEqual(context_copy(root / "context"), CHANGED)
+
     def test_digest_follows_the_content(self):
         root = self.folder({"a.md": "x", "b.md": "x", "c.md": "y"})
         a, b, c = (digest(root / name) for name in ("a.md", "b.md", "c.md"))
@@ -168,6 +178,30 @@ class ReferenceTests(ProjectCase):
                                                   "[g](<docs/guía de envío.md>)"})
         self.assertEqual(self.found(root, name), [("linked", "README.md", 1), ("linked", "README.md", 2)])
         self.assertEqual(self.references(root, name)[1], [])
+
+    def test_links_with_parentheses(self):
+        name = "docs/Plan (1).md"
+        root = self.repo({name: "x", "README.md": "([a](docs/Plan%20(1).md))"})
+        self.assertEqual(self.references(root, name)[1], [])
+        self.assertEqual(self.found(root, name), [("linked", "README.md", 1)])
+
+    def test_sources_are_compared_as_paths(self):
+        root = self.repo({ORDERS: "x", "context/constraint/x.md": cites("./docs/../docs/orders.md"),
+                          "context/constraint/y.md": cites("docs/")})
+        self.assertEqual(self.found(root), [("cited", "context/constraint/x.md", 1),
+                                            ("used", "context/constraint/y.md", 1)])
+
+    def test_reads_utf_16(self):
+        root = self.repo({ORDERS: "x"})
+        (root / "notes.md").write_bytes("[a](docs/orders.md)".encode("utf-16"))
+        self.assertEqual(self.found(root), [("linked", "notes.md", 1)])
+
+    def test_the_rest_of_the_repository_is_searched(self):
+        root = self.repo({f"app/{ORDERS}": "x", "README.md": "[a](app/docs/orders.md)",
+                          "ci.yml": "cat app/docs/orders.md", "other/ci.yml": "cat docs/orders.md",
+                          "other/x.md": "[b](../app/docs/orders.md)", "app/a.py": ORDERS}) / "app"
+        self.assertEqual(self.found(root), [("linked", "../README.md", 1), ("used", "../ci.yml", 1),
+                                            ("linked", "../other/x.md", 1), ("used", "a.py", 1)])
 
     def test_history_is_not_a_reference(self):
         retired = "docs/orders.md (51d67e5)"
@@ -293,6 +327,35 @@ class CommandTests(ProjectCase):
                           "docs/agents/tester.md": "[c](coder.md)"})
         self.assertEqual(self.check(root, "docs/agents/coder.md", "docs/agents/tester.md")[0], 0)
         self.assertEqual(self.check(root, "docs/agents/coder.md")[0], 1)
+
+    def test_a_document_that_stays_keeps_what_it_links(self):
+        root = self.repo({"docs/a.md": "[b](b.md)", "docs/b.md": "x", "README.md": "[a](docs/a.md)",
+                          "context/fronts.md": "x"})
+        self.assertEqual(self.check(root, "docs/a.md", "docs/b.md"), (1, [
+            "ERROR docs/a.md is still linked README.md:1", "ERROR docs/b.md is still linked docs/a.md:1",
+            "2 documents, 2 errors, 0 warnings"]))
+
+    def test_designs_kept_in_the_context(self):
+        plan = "superpowers/plans/old.md"
+        files = {plan: "[d](../specs/old.md)", "superpowers/specs/old.md": "x", "fronts.md": "x"}
+        inside = self.repo({f"context/{name}": text for name, text in files.items()}, "inside")
+        outside = self.repo({f"drafts/{name}": text for name, text in files.items()}, "content") / "drafts"
+        project = self.repo({"a.py": "x"}, "project")
+        for root, context in ((inside, inside / "context"), (project, outside)):
+            with self.subTest(context.name):
+                extra = ["--project-root", root]
+                lines = self.run_main(context, *extra)[1]
+                seen = {name: digest(context / name) for name in files if name != "fronts.md"}
+                spec = next(line for line in lines if line.endswith(" context/superpowers/specs/old.md"))
+                self.assertTrue(spec.startswith("DOC saved "))
+                self.assertIn("  linked context/superpowers/plans/old.md:1", lines)
+                one, two = (f"context/{name}@{value}" for name, value in seen.items())
+                self.assertEqual(self.run_main(context, *extra, "--check", one, two)[0], 0)
+                self.assertEqual(self.run_main(context, *extra, "--check", two)[0], 1)
+
+    def test_agents_file_is_protected_however_it_is_written(self):
+        root = self.repo({"agents.md": "x", "context/fronts.md": "x"})
+        self.assertEqual(self.check(root, "agents.md")[0], 1)
 
     def test_missing_copy_is_never_an_error(self):
         root = self.folder({ORDERS: "x", "context/fronts.md": "x"})

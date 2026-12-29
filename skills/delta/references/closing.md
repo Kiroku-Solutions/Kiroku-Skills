@@ -109,8 +109,8 @@ and left in the project they may mislead the next agent. Ask what to do with the
 them or back them up first. Whoever works on the project decides; do not require a commit, and delete
 nothing without a yes. So that they can decide, look first and tell them:
 
-- Whether Git holds a copy of each one: `git status --short -- <file>` shows nothing and
-  `git log -1 --format=%h -- <file>` shows a commit. If not, say that deleting it is final.
+- Whether Git holds a copy of each one: `git ls-tree --name-only HEAD -- <file>` shows the file and
+  `git status --short -- <file>` shows nothing. If not, say that deleting it is final.
 - That a squash would leave them out of the history, if they are only in this branch.
 - What still names them: search the project for their path, and fix it if they go.
 

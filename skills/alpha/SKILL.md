@@ -197,8 +197,8 @@ cannot point to its proof, ask or leave it as an open question.
    how many documents are ready and what holds back the rest.
 5. Ask whether to correct, continue or stop, and mark the level `closed` in `plan.md` once the
    user accepts it.
-6. If documents outside the context deal with what you just closed, offer once, in a sentence, to
-   consolidate them. Drop it if the user declines.
+6. From level 2 on, if documents outside the context deal with what you just closed, offer once, in a
+   sentence, to consolidate them. Drop it if the user declines.
 
 When a level contradicts one above, show the clash and agree on which one changes.
 

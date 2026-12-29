@@ -187,11 +187,19 @@ class ConsolidateTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertIn(text, self.guide)
 
+    def test_guide_covers_what_the_review_found(self):
+        for text in ("The new `AGENTS.md`, if it changes, and each rule that needs a yes of its own",
+                     "git show 51d67e5:./docs/orders.md", "Delete only what that command accepts",
+                     "For `changed`, the commit holds an older version: cite it as if it had no copy",
+                     "`context/superpowers/`"):
+            with self.subTest(text):
+                self.assertIn(text, self.guide)
+
     def test_skill_offers_it_and_limits_it(self):
         for text in ("| The user asks to consolidate, or to clean up old documentation or agent files | "
                      "**Consolidate.** Read `references/consolidate.md` |",
-                     "If documents outside the context deal with what you just closed, offer once, in a "
-                     "sentence, to consolidate them. Drop it if the user declines.",
+                     "From level 2 on, if documents outside the context deal with what you just closed, "
+                     "offer once, in a sentence, to consolidate them. Drop it if the user declines.",
                      "Consolidating is an exception, limited to what the user approved there.",
                      "never moved or edited, unless the user consolidates them"):
             with self.subTest(text):
