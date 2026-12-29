@@ -1,20 +1,51 @@
-"""List the documents of a project, whether Git holds a copy, and what still uses them. Read only."""
+"""List the documents of a project, if Git holds a copy, and what still uses them. Read only."""
 
 from __future__ import annotations
 
 import hashlib
+import os
+import re
 import subprocess
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from fnmatch import fnmatch
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
+
+from context_model import IGNORED_FOLDERS, ORIGIN, load_context, split_metadata, visible
 
 SAVED, BRANCH, CHANGED, NONE = "saved", "branch", "changed", "none"
 
 # Folder -> name patterns of what counts as a document in it. `.codex` also holds settings.
-AGENT_FOLDERS = {".claude/agents": "*", ".codex/agents": "*", ".codex": "*.md", ".cursor/rules": "*"}
+AGENT_FOLDERS = {".claude/agents": "*", ".codex/agents": "*", ".codex": "*.md",
+                 ".cursor/rules": "*"}
 COPILOT = ".github/copilot-instructions.md"
 CREDENTIALS = (".env*", "*.pem", "*.key", "*.pfx", "*.p12", "auth.json", "credentials*")
 DEPENDENCIES = {"node_modules", ".git"}
+# Only for projects without Git, where nothing else says what is generated.
+GENERATED = {"__pycache__", ".venv", "venv", "bin", "obj", "dist", "build", "target", "coverage",
+             ".next", ".svelte-kit", "worktrees"}
+TEXT_DOCUMENTS = {".md", ".mdx", ".mdc", ".markdown", ".rst", ".adoc"}
+LARGEST = 1_000_000
+
+_LINKS = re.compile(r"""\]\(\s*(?:<([^>\n]*)>|([^)\s]+))          # [text](target), [text](<target>)
+                        |^\s*\[[^\]\n]+\]:\s*(\S+)             # [name]: target
+                        |\b(?:src|href)=["']([^"'\n]+)["']
+                        |(?<![\w@/.])@([\w./-]+\.md)\b           # @import""", re.M | re.X)
+_ADDRESS = re.compile(r"^(?:[a-z][a-z0-9+.-]*:(?!\d+$)|//|#|$)", re.I)
+# A path may come after `./`, `../` or a variable, but not after another folder.
+_START = r"(?<![\w/\\.$-])(?:\$\w+[/\\]|(?:\.{0,2}[/\\])*)"
+
+
+@dataclass(frozen=True, order=True)
+class Reference:
+    """Something that names a document: `cited` by the context, `linked` or `used`."""
+
+    target: str
+    source: str
+    line: int
+    kind: str
 
 
 def _git(root: Path, *args: str) -> str | None:
@@ -92,3 +123,91 @@ def context_copy(context: Path) -> str:
 def digest(path: Path) -> str:
     """Return a short fingerprint of the content, to notice later that it changed."""
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:12]
+
+
+def _project_files(root: Path) -> list[str]:
+    names = _names(_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"))
+    if not names:
+        for folder, folders, files in os.walk(root):
+            folders[:] = [f for f in folders if f not in DEPENDENCIES | GENERATED]
+            names.update((Path(folder) / f).relative_to(root).as_posix() for f in files)
+    return [n for n in names if not re.search(r"(?:^|/)\.(?:claude|agents)/skills/", n)]
+
+
+def _read(path: Path) -> str:
+    """Return the text of a file, or "" when it is binary, too large or may hold credentials."""
+    if _holds_credentials(path.name) or not path.is_file() or path.stat().st_size > LARGEST:
+        return ""
+    content = path.read_bytes()
+    return "" if b"\0" in content else content.decode("utf-8-sig", errors="replace")
+
+
+def _line(text: str, position: int) -> int:
+    return text.count("\n", 0, position) + 1
+
+
+def _links(text: str, folder: Path, root: Path) -> Iterator[tuple[str, int]]:
+    """Yield the project files a document links to, whether or not they exist."""
+    for match in _LINKS.finditer(text):
+        link = next(group for group in match.groups() if group is not None).strip()
+        if _ADDRESS.match(link):
+            continue
+        link = unquote(re.sub(r"[?#].*$|:\d+$", "", link))
+        base = root if link.startswith("/") else folder
+        target = Path(os.path.normpath(base / link.lstrip("/")))
+        if target != root and target.is_relative_to(root):
+            yield target.relative_to(root).as_posix(), _line(text, match.start())
+
+
+def _context_texts(context: Path) -> Iterator[tuple[str, Path, str]]:
+    for path in sorted(context.rglob("*.md")):
+        relative = path.relative_to(context)
+        # The plan and the index tell the history of a document that is gone.
+        if relative.as_posix() in ("plan.md", "index.md") or relative.parts[0] in IGNORED_FOLDERS:
+            continue
+        _, body, line = split_metadata(_read(path))
+        yield (f"context/{relative.as_posix()}", path.parent,
+               "\n" * (line - 1) + ORIGIN.sub("", body))
+
+
+def find_references(root: Path, context: Path,
+                    paths: list[str]) -> tuple[list[Reference], list[Reference]]:
+    """Return what names each of `paths`, and the links of the documents that lead nowhere."""
+    root, context = Path(root).resolve(), Path(context).resolve()
+    wanted = {path.casefold(): path for path in paths}
+    names = "|".join(re.escape(p).replace("/", r"[/\\]")
+                     for p in sorted(paths, key=len, reverse=True))
+    mention = re.compile(rf"{_START}({names})(?![\w/\\-]|\.\w)", re.I) if paths else None
+    missing = re.compile(_START + r"(docs/[\w./-]+\.md)\b", re.I)
+    documents = set(find_documents(root, context))
+    found: set[Reference] = set()
+    broken: set[Reference] = set()
+
+    def scan(source: str, folder: Path, text: str, kind: str, report: bool) -> None:
+        links = list(_links(text, folder, root)) if kind == "linked" else []
+        named = [(m[1].replace("\\", "/"), _line(text, m.start()))
+                 for m in (mention.finditer(text) if mention else ())]
+        found.update(Reference(wanted[target.casefold()], source, line, kind)
+                     for target, line in links + named
+                     if target.casefold() in wanted and wanted[target.casefold()] != source)
+        if report:
+            shown = visible(text)
+            named = [(m[1], _line(shown, m.start())) for m in missing.finditer(shown)]
+            broken.update(Reference(target, source, line, "linked")
+                          for target, line in [*_links(shown, folder, root), *named]
+                          if not (root / target).exists())
+
+    for document in load_context(context).documents:
+        for source in document.items("sources"):
+            path = source.get("path") if isinstance(source, dict) else None
+            if isinstance(path, str) and path.casefold() in wanted:
+                found.add(Reference(wanted[path.casefold()], f"context/{document.rel}", 1, "cited"))
+    for source, folder, text in _context_texts(context):
+        scan(source, folder, text, "linked", True)
+    for name in sorted(documents.union(_project_files(root))):
+        path = root / name
+        if not path.is_relative_to(context):
+            is_document = name in documents or PurePosixPath(name).suffix.lower() in TEXT_DOCUMENTS
+            scan(name, path.parent, _read(path), "linked" if is_document else "used",
+                 name in documents)
+    return sorted(found), sorted(broken)

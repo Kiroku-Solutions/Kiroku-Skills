@@ -2,10 +2,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from support import git, make_repo
+from support import doc, git, make_repo
 
 from project_docs import (BRANCH, CHANGED, NONE, SAVED, context_copy, copies, digest,
-                          find_documents)
+                          find_documents, find_references)
+
+ORDERS = "docs/orders.md"
 
 
 class ProjectCase(unittest.TestCase):
@@ -119,6 +121,95 @@ class CopyTests(ProjectCase):
         self.assertRegex(a, r"^[0-9a-f]{12}$")
         self.assertEqual(a, b)
         self.assertNotEqual(a, c)
+
+
+def cites(path):
+    return doc("constraint", sources=f"\n  - path: {path}\n    date: 2026-12-28")
+
+
+class ReferenceTests(ProjectCase):
+    def references(self, root, *paths, context=None):
+        return find_references(root, context or root / "context", list(paths or (ORDERS,)))
+
+    def found(self, root, *paths, context=None):
+        return [(r.kind, r.source, r.line) for r in self.references(root, *paths, context=context)[0]]
+
+    def test_cited_linked_and_used(self):
+        root = self.repo({ORDERS: "See docs/orders.md", "README.md": "Hi\n[a](docs/orders.md#uno)",
+                          "CLAUDE.md": "@docs/orders.md", "docs/api/x.md": "[b](../orders.md)",
+                          "docs/y.md": "[c](/docs/orders.md)", "src/a.py": 'open("docs/orders.md")',
+                          "src/README.md": "[d](../docs/orders.md)",
+                          "context/constraint/x.md": cites(ORDERS)})
+        self.assertEqual(self.found(root),
+                         [("linked", "CLAUDE.md", 1), ("linked", "README.md", 2),
+                          ("cited", "context/constraint/x.md", 1), ("linked", "docs/api/x.md", 1),
+                          ("linked", "docs/y.md", 1), ("linked", "src/README.md", 1),
+                          ("used", "src/a.py", 1)])
+
+    def test_a_link_and_its_text_count_once(self):
+        root = self.repo({ORDERS: "x", "README.md": "[docs/orders.md](docs/orders.md)"})
+        self.assertEqual(self.found(root), [("linked", "README.md", 1)])
+
+    def test_similar_paths_are_not_confused(self):
+        cases = {"docs/orders.md": 1, "../docs/orders.md": 1, "./docs/orders.md.": 1,
+                 "docs\\orders.md": 1, "other/docs/orders.md": 0, "docs/orders.mdx": 0,
+                 "docs/orders.md.bak": 0, "my-docs/orders.md": 0, "docs/orders.md-old": 0}
+        root = self.repo({ORDERS: "x", "src/a.txt": "x"})
+        for text, count in cases.items():
+            with self.subTest(text):
+                self.write(root, "src/a.txt", f"open {text}")
+                self.assertEqual(len(self.found(root)), count)
+
+    def test_escaped_links_reach_names_with_spaces(self):
+        name = "docs/guía de envío.md"
+        root = self.repo({name: "x", "README.md": "[g](docs/gu%C3%ADa%20de%20env%C3%ADo.md)\n"
+                                                  "[g](<docs/guía de envío.md>)"})
+        self.assertEqual(self.found(root, name), [("linked", "README.md", 1), ("linked", "README.md", 2)])
+        self.assertEqual(self.references(root, name)[1], [])
+
+    def test_history_is_not_a_reference(self):
+        retired = "docs/orders.md (51d67e5)"
+        text = doc("constraint", sources=f'\n  - document: "{retired}"\n    date: 2026-12-28',
+                   body=f"# R\n\nAlgo. _(origen: documento: {retired})_\n")
+        root = self.repo({ORDERS: "x", "context/constraint/x.md": text,
+                          "context/plan.md": "docs/orders.md [a](../docs/orders.md)",
+                          "context/index.md": "docs/orders.md"})
+        self.assertEqual(self.found(root), [])
+        (root / ORDERS).unlink()
+        self.assertEqual(self.references(root), ([], []))
+
+    def test_uncommitted_and_external_contexts_are_read(self):
+        root = self.repo({ORDERS: "x", ".gitignore": "context/\n"})
+        self.write(root, "context/constraint/x.md", cites(ORDERS))
+        self.assertEqual(self.found(root), [("cited", "context/constraint/x.md", 1)])
+        outside = self.folder({"constraint/y.md": cites(ORDERS)}, "drafts")
+        self.assertEqual(self.found(root, context=outside), [("cited", "context/constraint/y.md", 1)])
+
+    def test_links_inside_the_context(self):
+        body = "# R\n\nVer [pedidos](../../docs/orders.md). _(origen: persona)_\n"
+        root = self.repo({ORDERS: "x", "context/constraint/x.md": doc("constraint", body=body)})
+        found = self.references(root)[0]
+        self.assertEqual([(r.kind, r.source) for r in found], [("linked", "context/constraint/x.md")])
+        lines = (root / "context/constraint/x.md").read_text(encoding="utf-8").split("\n")
+        self.assertIn("pedidos", lines[found[0].line - 1])
+
+    def test_works_without_git_and_skips_what_it_should(self):
+        names = ("a.py", "node_modules/m/a.js", ".env", ".claude/skills/s/SKILL.md", "big.txt",
+                 "image.bin")
+        root = self.folder({ORDERS: "x", **{name: ORDERS for name in names}})
+        self.write(root, "big.txt", ORDERS + " " * 1_100_000)
+        (root / "image.bin").write_bytes(b"\0" + ORDERS.encode())
+        self.assertEqual(self.found(root), [("used", "a.py", 1)])
+
+    def test_broken_links(self):
+        text = ("[a](docs/missing.md) and [w](https://example.test/x.md) [s](#uno)\n"
+                "```text\ndocs/other.md\n```\nSee `docs/gone.md` [m](mailto:a@example.test)\n"
+                "[ok](docs/orders.md)")
+        root = self.repo({ORDERS: "[up](../nothing.md)", "README.md": text,
+                          "CLAUDE.md": "@AGENTS.md\nWrite to team@example.md"})
+        self.assertEqual([(r.source, r.line, r.target) for r in self.references(root)[1]],
+                         [("CLAUDE.md", 1, "AGENTS.md"), ("README.md", 5, "docs/gone.md"),
+                          ("README.md", 1, "docs/missing.md"), (ORDERS, 1, "nothing.md")])
 
 
 if __name__ == "__main__":
