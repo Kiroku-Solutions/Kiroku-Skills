@@ -1,0 +1,16 @@
+# Vocabulario del proyecto. Los tipos de documento vienen con la skill.
+project: {{PROYECTO}}
+prefix: {{PREFIJO}}
+language: {{IDIOMA}}          # es | en
+
+# Cada módulo debe figurar también en topics. Vacío hasta el nivel 2.
+modules: [{{TEMA}}]
+
+topics:
+  - name: general
+    description: Lo que afecta a todo el sistema
+  - name: {{TEMA}}
+    description: {{DESCRIPCION}}
+    synonyms: [{{SINONIMO}}]
+
+stacks: [{{TECNOLOGIA}}]

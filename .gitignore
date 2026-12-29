@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Alpha: evaluation results and packaged skill
+/evals-workspace/
+*.skill
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Local agent settings and scratch
+.claude/settings.local.json
+.superpowers/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
