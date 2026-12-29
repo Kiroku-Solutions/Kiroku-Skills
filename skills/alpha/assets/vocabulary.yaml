@@ -1,0 +1,73 @@
+# Document kinds and task types shared by every project.
+# A project adds its own topics, modules and stacks in context/vocabulary.yaml.
+kinds:
+  - name: scope
+    code: SCOPE
+    description: Purpose, users, what the project includes and what it leaves out
+    use: One per project
+  - name: constraint
+    code: CON
+    description: Imposed conditions such as law, budget, deadline or mandatory technology
+    use: One per project, with the full list
+  - name: limitation
+    code: LIM
+    description: What the system does not do, or does badly, and the consequence
+    use: One per project, with the full list
+  - name: non-functional-requirement
+    code: RNF
+    description: How well the system must behave, with a measure
+    use: One per requirement
+  - name: architecture
+    code: ARCH
+    description: Structure of the system, including the module map
+    use: ARCH-001-modules is always the module map
+  - name: technology
+    code: TECH
+    description: A tool, why it is used and how
+    use: One per technology that shapes how code is written
+  - name: adr
+    code: ADR
+    description: A decision, its reasons and its consequences
+    use: One per decision that is hard to reverse
+  - name: functional-requirement
+    code: RF
+    description: What the system must do
+    use: One per requirement, tagged with the topic of its module
+  - name: user-story
+    code: HU
+    description: What a user needs and why, with acceptance criteria
+    use: One per story, related to the requirement it details
+  - name: use-case
+    code: UC
+    description: Interaction between actor and system, with steps and exceptions
+    use: Only when the project already works with use cases
+  - name: directive
+    code: DIR
+    description: A rule agents must follow
+    use: One per rule; mandatory only when a person says so
+  - name: business-rule
+    code: BR
+    description: How the business works
+    use: When ignoring it would produce wrong behaviour
+  - name: flow
+    code: FLOW
+    description: A process, step by step
+    use: When the order or the actors matter
+  - name: integration
+    code: INT
+    description: Connection with an external system
+    use: One per external system
+  - name: data-model
+    code: DATA
+    description: Entities and relationships
+    use: When entities are shared by several modules
+  - name: runbook
+    code: RUN
+    description: Operating procedures
+    use: One per procedure
+  - name: reference
+    code: REF
+    description: Anything that fits no other kind
+    use: Last resort
+
+task_types: [design, implement, fix, refactor, review, test, document, operate]

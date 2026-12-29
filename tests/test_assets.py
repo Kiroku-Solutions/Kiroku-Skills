@@ -1,0 +1,168 @@
+import contextlib
+import io
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+from support import SCRIPTS
+
+import yaml
+from check_context import main
+from context_rules import ESSENTIAL
+
+SKILL = SCRIPTS.parent
+TEMPLATES = SKILL / "assets" / "templates"
+
+# Template -> (destination, values). Together they form a complete valid context,
+# which also serves as the shared example for a future `gakusha validate`.
+COMMON = {"PREFIJO": "DEMO", "PROYECTO": "demo", "IDIOMA": "es", "TEMA": "cuentas",
+          "ALIAS": "responsable-demo", "FECHA": "2026-12-28", "ORIGEN": "persona",
+          "PRIORIDAD": "imprescindible", "ESTADO": "pendiente", "NNN": "001"}
+FILLED = {
+    "vocabulary.yaml": ("vocabulary.yaml", {"DESCRIPCION": "Alta y acceso", "SINONIMO": "usuarios",
+                                            "TECNOLOGIA": "python"}),
+    "plan.md": ("plan.md", {"NIVEL": "4", "MODULO": "cuentas", "SITUACION": "closed"}),
+    "scope.md": ("scope/scope.md", {}),
+    "constraints.md": ("constraint/constraints.md", {}),
+    "limitations.md": ("limitation/limitations.md", {}),
+    "rnf.md": ("non-functional-requirement/RNF-001-respuesta.md",
+               {"MEDIDA": "Menos de 300 ms en el 95 % de las peticiones"}),
+    "modules.md": ("architecture/ARCH-001-modules.md", {"MODULO": "cuentas"}),
+    "technology.md": ("technology/TECH-001-python.md", {"TECNOLOGIA": "python"}),
+    "adr.md": ("adr/ADR-001-python.md", {"MOTIVADO_POR": "DEMO-RNF-001"}),
+    "rf.md": ("functional-requirement/RF-001-recuperar.md", {}),
+    "hu.md": ("user-story/HU-001-recuperar.md", {"RF": "DEMO-RF-001"}),
+    "directive.md": ("directive/DIR-001-datos.md", {}),
+    "fronts.md": ("fronts.md", {}),
+    "generic.md": ("flow/FLOW-001-alta.md", {"TIPO": "flow", "CODIGO": "FLOW"}),
+}
+SECTIONS = {
+    "plan.md": ("Acordado", "Por desarrollar", "Incoherencias", "Por confirmar"),
+    "scope.md": ("Propósito", "Usuarios", "Incluye", "No incluye", "Cómo se sabrá que funciona"),
+    "constraints.md": ("Condición", "Quién la impone", "A qué afecta"),
+    "limitations.md": ("Qué no hace", "Consecuencia", "Alternativa"),
+    "rnf.md": ("Cualidad", "Medida", "Cómo se comprueba", "Prioridad", "Estado"),
+    "modules.md": ("Responsabilidad", "Alcance que cubre", "Depende de"),
+    "technology.md": ("Para qué se usa", "Versión", "Convenciones", "Qué evitar"),
+    "adr.md": ("Contexto", "Decisión", "Alternativas", "Consecuencias"),
+    "rf.md": ("Prioridad", "Estado", "Criterios de aceptación"),
+    "hu.md": ("Como", "Quiero", "Para", "Prioridad", "Criterios de aceptación"),
+}
+
+
+def fill(name):
+    values = {**COMMON, **FILLED[name][1]}
+    text = (TEMPLATES / name).read_text(encoding="utf-8")
+    return re.sub(r"\{\{(\w+)\}\}", lambda m: values.get(m[1], "Texto de ejemplo"), text)
+
+AGENTS_BLOCK = """\
+## Project context
+
+`context/` holds what has been agreed about this project. Start at `context/index.md`.
+
+- Before changing behaviour, read the requirement, stories and decisions that cover it. Do not ask
+  again what they already answer.
+- If a request contradicts them, say so before writing code.
+- To choose, build, fix or close pending work, use the `delta` skill. To define or change what was
+  agreed, use `alpha`.
+- If an agreed criterion turns out to be wrong or incomplete, stop and ask, even while executing a
+  plan. Do not settle it as a ruling.
+- When the behaviour changes, update the affected documents in the same piece of work.
+- Pending work that no requirement covers is in `context/fronts.md`.
+"""
+
+
+class TemplateTests(unittest.TestCase):
+    def test_every_essential_kind_has_a_template(self):
+        kinds = {yaml.safe_load(fill(name).split("---")[1])["kind"]
+                 for name in FILLED if name not in ("vocabulary.yaml", "plan.md", "fronts.md")}
+        self.assertLessEqual(set(ESSENTIAL), kinds)
+        self.assertEqual({p.name for p in TEMPLATES.iterdir()}, set(FILLED))
+
+    def test_filled_templates_pass_the_checker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "context"
+            for name, (target, _) in FILLED.items():
+                (root / target).parent.mkdir(parents=True, exist_ok=True)
+                (root / target).write_text(fill(name), encoding="utf-8")
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = main([str(root), "--ready"])
+        self.assertEqual(code, 0, output.getvalue())
+        self.assertIn("0 errors, 0 warnings", output.getvalue())
+        self.assertNotIn("HELD", output.getvalue())
+
+    def test_templates_contain_spec_sections(self):
+        for name, sections in SECTIONS.items():
+            text = (TEMPLATES / name).read_text(encoding="utf-8")
+            for section in sections:
+                with self.subTest(template=name, section=section):
+                    self.assertRegex(text, rf"(?m)^## {section}$|\*\*{section}:\*\*")
+
+
+class MetadataReferenceTests(unittest.TestCase):
+    def setUp(self):
+        self.text = (SKILL / "references" / "metadata.md").read_text(encoding="utf-8")
+
+    def test_metadata_reference_lists_all_kinds_and_codes(self):
+        vocabulary = yaml.safe_load((SKILL / "assets/vocabulary.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(len(vocabulary["kinds"]), 17)
+        for kind in vocabulary["kinds"]:
+            with self.subTest(kind["name"]):
+                self.assertRegex(self.text, rf"\| `{kind['name']}` \| `{kind['code']}` \|")
+        for task in vocabulary["task_types"]:
+            self.assertIn(f"`{task}`", self.text)
+
+    def test_metadata_reference_lists_heading_equivalents(self):
+        headings = {h for sections in SECTIONS.values() for h in sections}
+        for heading in headings | {"Preguntas abiertas"}:
+            with self.subTest(heading):
+                self.assertRegex(self.text, rf"(?m)^\| {heading} \| .+ \|$")
+        for spanish, english in (("persona", "person"), ("delegada", "delegated"),
+                                 ("pendiente", "pending"), ("implementado", "implemented"),
+                                 ("imprescindible", "essential"), ("importante", "important"),
+                                 ("deseable", "desirable"), ("deuda", "debt"),
+                                 ("operación", "operation")):
+            self.assertRegex(self.text, rf"(?m)^\| `{spanish}`[^|]* \| `{english}")
+
+
+class SkillTests(unittest.TestCase):
+    def setUp(self):
+        self.text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+
+    def test_skill_frontmatter(self):
+        meta = yaml.safe_load(self.text.split("---")[1])
+        self.assertEqual(meta["name"], "alpha")
+        self.assertEqual(set(meta), {"name", "description"})
+        self.assertLessEqual(len(meta["description"]), 1024)
+
+    def test_skill_is_under_500_lines(self):
+        self.assertLess(len(self.text.splitlines()), 500)
+
+    def test_agents_block_is_the_agreed_one(self):
+        # It is copied into other projects, so changing it must be a deliberate decision.
+        block = (SKILL / "assets/agents-block.md").read_text(encoding="utf-8")
+        self.assertEqual(block, AGENTS_BLOCK)
+        self.assertIn("assets/agents-block.md", self.text)
+
+    def test_links_resolve(self):
+        cited = r"(?:references|assets|scripts)/[\w./-]*\w"
+        for path in [SKILL / "SKILL.md", *(SKILL / "references").glob("*.md")]:
+            for link in re.findall(cited, path.read_text(encoding="utf-8")):
+                with self.subTest(source=path.name, link=link):
+                    self.assertTrue((SKILL / link).exists())
+
+    def test_guides_are_reachable_from_the_skill(self):
+        for guide in (SKILL / "references").glob("*.md"):
+            with self.subTest(guide.name):
+                self.assertIn(f"references/{guide.name}", self.text)
+        for guide in ("mapping", "interview", "level-1-project", "level-2-system",
+                      "level-3-module", "level-4-story"):
+            with self.subTest(guide):
+                self.assertTrue((SKILL / "references" / f"{guide}.md").is_file())
+        self.assertNotIn("not available yet", self.text)
+
+
+if __name__ == "__main__":
+    unittest.main()

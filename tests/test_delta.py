@@ -1,0 +1,90 @@
+import re
+import unittest
+
+import yaml
+from support import SCRIPTS
+
+ALPHA = SCRIPTS.parent
+SKILL = ALPHA.parent / "delta"
+# The superpowers skills the design relies on. Any other name would point nowhere.
+SUPERPOWERS = {"brainstorming", "writing-plans", "executing-plans", "subagent-driven-development",
+               "systematic-debugging", "test-driven-development", "verification-before-completion",
+               "finishing-a-development-branch"}
+PLAN_RULES = """\
+- Agreed criteria come from `<context>/index.md`. If one turns out to be wrong or incomplete, STOP
+  and ask the user. This overrides "rulings, not stalls": do not settle it in the ledger.
+- Project rules: <literal quotes from AGENTS.md that affect this work>
+- Standards to read before writing code: <name> — <path> (one line each; omit when none applies)
+"""
+
+
+class DeltaTests(unittest.TestCase):
+    def setUp(self):
+        self.text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        self.closing = (SKILL / "references/closing.md").read_text(encoding="utf-8")
+
+    def test_frontmatter(self):
+        meta = yaml.safe_load(self.text.split("---\n")[1])
+        self.assertEqual(set(meta), {"name", "description"})
+        self.assertEqual(meta["name"], "delta")
+        self.assertLessEqual(len(meta["description"]), 1024)
+        self.assertNotRegex(meta["description"], "[<>]")
+
+    def test_is_short_enough(self):
+        self.assertLess(len(self.text.split("\n")), 500)
+
+    def test_named_files_exist(self):
+        named = set(re.findall(r"\b(?:references|assets)/[\w./-]+\.md", self.text + self.closing))
+        self.assertIn("references/closing.md", named)
+        self.assertIn("assets/agents-block.md", named)
+        self.assertIn("assets/fronts.md", named)
+        for name in named:
+            with self.subTest(name):
+                self.assertTrue((SKILL / name).is_file())
+
+    def test_shared_files_match_alpha(self):
+        for name, original in (("fronts.md", "templates/fronts.md"),
+                               ("agents-block.md", "agents-block.md")):
+            with self.subTest(name):
+                self.assertEqual((SKILL / "assets" / name).read_bytes(),
+                                 (ALPHA / "assets" / original).read_bytes())
+
+    def test_plan_rules_are_literal(self):
+        self.assertIn(PLAN_RULES, self.text)
+
+    def test_checker_command_covers_an_external_context(self):
+        for name, text in (("SKILL.md", self.text), ("closing.md", self.closing)):
+            with self.subTest(name):
+                self.assertIn('--published "$GAKUSHA_CONTENT_DIR"', text)
+
+    def test_closing_searches_for_the_changed_paths(self):
+        # The checker is silent about a dated source while its file has uncommitted changes.
+        review = " ".join(self.closing.split("## 4. ")[1].split("## 5. ")[0].split())
+        for text in ("Search `context/` for the path", "`changed since`", "`is committed now`"):
+            self.assertIn(text, review)
+
+    def test_user_agrees_when_a_quality_is_closed(self):
+        prepare = " ".join(self.text.split("## 3. ")[1].split("### Standards")[0].split())
+        first = " ".join(self.closing.split("## 1. ")[1].split("## 2. ")[0].split())
+        state = " ".join(self.closing.split("## 2. ")[1].split("## 3. ")[0].split())
+        level = " ".join((ALPHA / "references/level-2-system.md").read_text(encoding="utf-8").split())
+        self.assertIn("agree with the user when it will count as closed", prepare)
+        self.assertIn("non-functional requirement", first)
+        self.assertIn("never decide it yourself", first)
+        self.assertIn("the closing criterion agreed with the user", state)
+        self.assertIn("**Agree when it is closed.**", level)
+
+    def test_nothing_is_committed_before_the_execution_is_approved(self):
+        commits = " ".join(self.text.split("**Commits.**")[1].split("**Who wins:**")[0].split())
+        self.assertIn("leave the design and the plan uncommitted until the execution is approved",
+                      commits)
+
+    def test_only_known_superpowers_skills(self):
+        named = set(re.findall(r"superpowers:([\w-]+)", self.text + self.closing))
+        self.assertEqual(named - SUPERPOWERS, set())
+        self.assertLessEqual({"brainstorming", "systematic-debugging", "test-driven-development",
+                              "finishing-a-development-branch"}, named)
+
+
+if __name__ == "__main__":
+    unittest.main()
