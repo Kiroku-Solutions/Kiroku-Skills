@@ -182,7 +182,8 @@ class ConsolidateTests(unittest.TestCase):
                 self.assertIn(text, self.guide)
 
     def test_guide_uses_the_script_and_keeps_the_table(self):
-        for text in ("scripts/project_docs.py", "--check", "`## Consolidación`", "`## Consolidation`"):
+        for text in ("scripts/project_docs.py", "--check", "`## Consolidación`", "`## Consolidation`",
+                     "Do not translate it: its heading is how `alpha` and `delta` know"):
             with self.subTest(text):
                 self.assertIn(text, self.guide)
 

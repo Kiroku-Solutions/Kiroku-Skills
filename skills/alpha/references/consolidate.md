@@ -172,7 +172,8 @@ it drops:
 
 1. **Commands:** how to start, test and check the project.
 2. **How to work:** permissions, commits, language, subagents.
-3. **Project context:** `assets/agents-block.md`, with the real path of the context.
+3. **Project context:** `assets/agents-block.md`, with the real path of the context. Do not translate
+   it: its heading is how `alpha` and `delta` know later that it is there.
 4. **What allows no carelessness:** at most five serious rules, one line each, with the identifier of
    the document that explains them. They repeat the context on purpose, for the agent that does not
    open it.
