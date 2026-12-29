@@ -31,12 +31,10 @@ English.
 Do this before anything else, because the destination may already hold earlier work. Take the
 first that applies:
 
-1. The folder the user names.
-2. `drafts/<project>/` inside the folder in the `GAKUSHA_CONTENT_DIR` environment variable, when
-   the variable is set and that project folder already exists. This is how a project keeps its
-   knowledge outside its own repository, so then write nothing in the project.
-3. An existing `context/` in the project root.
-4. Otherwise propose `context/` in the project root. Before the first write, tell the user once
+1. The folder the user names. This is how a project keeps its knowledge outside its own repository;
+   when that folder is outside, write nothing in the project.
+2. An existing `context/` in the project root.
+3. Otherwise propose `context/` in the project root. Before the first write, tell the user once
    that anyone with access to the repository will see it, and that they can name another folder.
 
 If the project has a rule that puts ADRs elsewhere, such as `docs/adr/`, point it out and ask
@@ -191,9 +189,8 @@ cannot point to its proof, ask or leave it as an open question.
    ```
 
    Use `py` where `python` does not exist. Add `--project-root <project>` when the context is not
-   `<project>/context`, and `--published "$GAKUSHA_CONTENT_DIR"` when that variable is set. Warnings
-   about levels not reached yet are normal. If PyYAML is missing, show the user the command it
-   prints and let them decide; do not install it yourself.
+   `<project>/context`. Warnings about levels not reached yet are normal. If PyYAML is missing, show
+   the user the command it prints and let them decide; do not install it yourself.
 3. Fix the document, not the symptom: an origin added only to silence the checker is a false
    statement.
 4. Show a summary of one screen: what is defined, what is missing, any contradictions. Mention

@@ -1,4 +1,4 @@
-"""Tell which documents can be copied to Gakusha, and write the index."""
+"""Tell which documents can be published to Gakusha, and write the index."""
 
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ def readiness(ctx: Context, findings: list[Finding]) -> dict[str, list[str]]:
         if "/" in finding.path and finding.path not in known:
             reasons.setdefault(finding.path, []).append(finding.message)
 
-    # Copying a document whose references stay behind would break Gakusha's index.
+    # A published document may only refer to others that are published with it.
     pending = True
     while pending:
         pending = False
@@ -73,8 +73,7 @@ def readiness(ctx: Context, findings: list[Finding]) -> dict[str, list[str]]:
             own = reasons[document.id or document.rel]
             targets = document.items("related") + [document.meta.get("modifies"),
                                                    document.meta.get("superseded_by")]
-            held = [t for t in targets if isinstance(t, str) and t not in ctx.published
-                    and t != document.id and reasons.get(t)]
+            held = [t for t in targets if isinstance(t, str) and t != document.id and reasons.get(t)]
             if held and not own:
                 own.append(f"It depends on {', '.join(held)}, which is not ready.")
                 pending = True

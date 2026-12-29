@@ -1,8 +1,8 @@
 # Document format
 
-Read this before writing the first document of a session. Gakusha will index these files as
-they are, so the format is shared with that server: a field it does not expect stops its
-index.
+Read this before writing the first document of a session. These files are published to Gakusha as
+they are, so the format is shared with that service: a field it does not expect stops the
+publication.
 
 Start every document from `assets/templates/`. The checker validates everything on this page.
 
@@ -198,7 +198,8 @@ keeps a document, and the ones that depend on it, from being published.
 
 ## Working files
 
-These live in the root of the context and are never copied to Gakusha.
+These live in the root of the context and are not published as documents. Only `vocabulary.yaml`
+goes to Gakusha, along with them.
 
 - **`vocabulary.yaml`**: project, prefix, language, modules, topics and stacks. Reuse a topic
   before adding one, and show new ones to the user: two names for the same thing split the

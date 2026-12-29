@@ -28,8 +28,8 @@ class ReportCase(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.tmp = Path(temp.name)
 
-    def load(self, docs, published=None, **kwargs):
-        ctx = load_context(make_context(self.tmp, docs, **kwargs), published)
+    def load(self, docs, **kwargs):
+        ctx = load_context(make_context(self.tmp, docs, **kwargs))
         return ctx, run_rules(ctx, None)
 
     def ready(self, docs, **kwargs):
@@ -91,17 +91,10 @@ class ReadinessTests(ReportCase):
                 RNF: doc("non-functional-requirement", related=["DEMO-RF-001"])}
         self.assertEqual(self.ready(docs), {"DEMO-RF-001", "DEMO-RNF-001"})
 
-    def test_published_reference_counts_as_ready(self):
-        content = self.tmp / "gakusha"
-        make_context(content / "projects", {RNF: doc("non-functional-requirement")},
-                     vocab=None, name="demo")
-        docs = {RF: doc(related=["DEMO-RNF-001"])}
-        self.assertEqual(self.ready(docs, published=content), {"DEMO-RF-001"})
-
     def test_plan_questions_do_not_block(self):
         self.assertEqual(self.ready({RF: doc()}, plan="# Plan\n" + QUESTION), {"DEMO-RF-001"})
 
-    def test_ready_copy_has_no_broken_references(self):
+    def test_ready_documents_have_no_broken_references(self):
         docs = self.chain()
         docs["adr/ADR-001.md"] = doc("adr", topics=["desconocido"])
         docs["functional-requirement/RF-002.md"] = doc(id="DEMO-RF-002", related=["DEMO-ADR-001"])

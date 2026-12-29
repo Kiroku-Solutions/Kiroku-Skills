@@ -1,6 +1,5 @@
 import contextlib
 import io
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,17 +20,8 @@ class RuleCase(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.tmp = Path(temp.name)
 
-    def context(self, docs, published=None, **kwargs):
-        root = make_context(self.tmp, docs, **kwargs)
-        return load_context(root, published)
-
-    def publish(self, docs, project="demo", vocab=None):
-        content = self.tmp / "gakusha"
-        shutil.rmtree(content, ignore_errors=True)
-        make_context(content / "projects", docs, vocab=None, name=project)
-        if vocab:
-            (content / "vocabulary.yaml").write_text(vocab, encoding="utf-8")
-        return content
+    def context(self, docs, **kwargs):
+        return load_context(make_context(self.tmp, docs, **kwargs))
 
 
 class IdentifierTests(RuleCase):
@@ -65,19 +55,6 @@ class IdentifierTests(RuleCase):
                                   superseded_by="DEMO-SCOPE")}
         self.assertEqual(self.check(docs), [])
 
-    def test_published_same_document_is_an_update(self):
-        content = self.publish({RF: doc()})
-        self.assertEqual(self.check({RF: doc()}, published=content), [])
-
-    def test_published_collision(self):
-        cases = {"kind": ({"adr/ADR-001.md": doc("adr", id="DEMO-RF-001")}, "demo"),
-                 "project": ({RF: doc(project="otro")}, "otro")}
-        for name, (docs, project) in cases.items():
-            with self.subTest(name):
-                content = self.publish(docs, project=project)
-                self.assertEqual(codes(self.check({RF: doc()}, published=content)),
-                                 ["id.collision"])
-
 
 class VocabularyTests(RuleCase):
     def check(self, docs, **kwargs):
@@ -102,11 +79,6 @@ class VocabularyTests(RuleCase):
         vocab = DEFAULT_VOCAB.replace("modules: [cuentas]", "modules: [cuentas, pagos]")
         self.assertEqual(codes(self.check({RF: doc()}, vocab=vocab)), ["vocabulary.module"])
 
-    def test_published_vocabulary_is_used(self):
-        content = self.publish({}, vocab="topics: [auth]\nstacks: [cobol]\n")
-        document = doc(topics=["auth"], stacks=["cobol"])
-        self.assertEqual(self.check({RF: document}, published=content), [])
-
     def test_missing_vocabulary_does_not_cascade(self):
         context = self.context({RF: doc()}, vocab=None)
         self.assertEqual(codes(rules.run_rules(context, None), "error"), ["vocabulary.missing"])
@@ -127,11 +99,6 @@ class ReferenceTests(RuleCase):
 
     def test_superseded_requires_target(self):
         self.assertEqual(self.check({RF: doc(status="superseded")}), ["reference.superseded"])
-
-    def test_related_may_point_to_published(self):
-        rnf = "non-functional-requirement/RNF-001.md"
-        content = self.publish({rnf: doc("non-functional-requirement")})
-        self.assertEqual(self.check({RF: doc(related=["DEMO-RNF-001"])}, published=content), [])
 
 
 class CoverageTests(RuleCase):

@@ -27,8 +27,7 @@ language, and name things by what they do, with the identifier after it.
 
 ## 1. Catch up
 
-**Find the context.** Take the first that applies: the folder the user names; `drafts/<project>/`
-inside the folder in the `GAKUSHA_CONTENT_DIR` environment variable, if both exist; `context/` in
+**Find the context.** Take the first that applies: the folder the user names; `context/` in
 the project root.
 
 **Run the checker**, which belongs to `alpha` and is installed beside this skill:
@@ -36,9 +35,6 @@ the project root.
 ```text
 python <folder of the skills>/alpha/scripts/check_context.py <context> --project-root <project> --write-index
 ```
-
-Add `--published "$GAKUSHA_CONTENT_DIR"` when that variable is set: without it, references to published
-documents look like errors.
 
 Read `index.md`. Its first section, **Frentes** (Fronts), is the list of pending work. Then look at
 the warnings about sources, because they mean that cited code moved on without its documents:

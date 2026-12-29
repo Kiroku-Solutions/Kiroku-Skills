@@ -133,7 +133,6 @@ class Context:
     vocabulary: Vocabulary
     not_applicable: dict[str, str]
     plan_questions: str
-    published: dict[str, tuple[str, str]]
     findings: list[Finding]
 
 
@@ -248,17 +247,7 @@ def _load_plan(root: Path, findings: list[Finding]) -> tuple[dict[str, str], str
     return (skipped if isinstance(skipped, dict) else {}), (section.text.strip() if section else "")
 
 
-def _load_published(content: Path) -> dict[str, tuple[str, str]]:
-    found = {}
-    for path in sorted((content / "projects").glob("*/*/**/*.md")):
-        # Its problems belong to the published folder, so they are not reported here.
-        document = _parse(path, path.name, [])
-        if document and document.id:
-            found[document.id] = (document.meta.get("project"), document.kind)
-    return found
-
-
-def load_context(root: Path, published: Path | None = None) -> Context:
+def load_context(root: Path) -> Context:
     root = Path(root)
     findings: list[Finding] = []
     documents = []
@@ -271,8 +260,5 @@ def load_context(root: Path, published: Path | None = None) -> Context:
         if document:
             documents.append(document)
     vocabulary = _load_vocabulary(root, findings)
-    if published and (published / "vocabulary.yaml").is_file():
-        _merge(vocabulary, _load_yaml(read_text(published / "vocabulary.yaml")) or {})
     not_applicable, questions = _load_plan(root, findings)
-    return Context(root, documents, vocabulary, not_applicable, questions,
-                   _load_published(published) if published else {}, findings)
+    return Context(root, documents, vocabulary, not_applicable, questions, findings)

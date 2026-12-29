@@ -37,19 +37,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("context", type=Path, help="folder that holds the documents")
     parser.add_argument("--project-root", type=Path,
                         help="project the sources belong to; default: the parent of context/")
-    parser.add_argument("--published", type=Path,
-                        help="Gakusha content folder, to use its vocabulary and identifiers")
     parser.add_argument("--ready", action="store_true",
-                        help="list the documents that can be copied to Gakusha")
+                        help="list the documents that can be published to Gakusha")
     parser.add_argument("--write-index", action="store_true", help="regenerate index.md")
     args = parser.parse_args(argv)
 
-    for folder in (args.context, args.project_root, args.published):
+    for folder in (args.context, args.project_root):
         if folder and not folder.is_dir():
             print(f"The folder does not exist: {folder}", file=sys.stderr)
             return 2
 
-    ctx = load_context(args.context, args.published)
+    ctx = load_context(args.context)
     findings = run_rules(ctx, resolve_project_root(args.context, args.project_root))
     for f in sorted(findings, key=lambda f: (f.level, f.path, f.line)):
         print(redact(f"{f.level.upper()} {f.path}:{f.line} {f.message} → {f.fix}"))
