@@ -6,7 +6,7 @@ from support import PERSON, codes, doc, git, make_context, make_repo
 
 from check_context import resolve_project_root
 from context_model import load_context
-from context_rules import check_sources
+from context_rules import check_origins, check_sources
 
 RF = "functional-requirement/RF-001.md"
 
@@ -49,6 +49,16 @@ class ShapeTests(SourceCase):
                          ["source.mandatory"])
         self.assertEqual(self.check(code, root, "directive", level="recommended"), [])
         self.assertEqual(self.check(PERSON, root, "directive", level="mandatory"), [])
+
+
+class RetiredTests(SourceCase):
+    def test_a_retired_document_keeps_its_origin(self):
+        for title in ("docs/orders.md (51d67e5)", "docs/orders.md"):
+            with self.subTest(title):
+                text = doc("constraint", sources=f'\n  - document: "{title}"\n    date: 2026-12-28',
+                           body=f"# R\n\n## Datos\n\nAlgo. _(origen: documento: {title})_\n")
+                context = load_context(make_context(self.tmp, {"constraint/x.md": text}))
+                self.assertEqual(check_sources(context, self.tmp) + check_origins(context), [])
 
 
 class GitTests(SourceCase):
