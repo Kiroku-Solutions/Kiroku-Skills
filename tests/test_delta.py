@@ -74,6 +74,17 @@ class DeltaTests(unittest.TestCase):
         self.assertIn("the closing criterion agreed with the user", state)
         self.assertIn("**Agree when it is closed.**", level)
 
+    def test_design_and_plan_are_the_users_to_keep_or_delete(self):
+        effects = " ".join(self.closing.split("## 5. ")[1].split("## 6. ")[0].split())
+        hand_over = " ".join(self.closing.split("## 7. ")[1].split())
+        self.assertIn("the design of this front", effects)
+        for text in ("Whoever works on the project decides; do not require a commit, and delete nothing "
+                     "without a yes.", "keep them, delete them or back them up first", "squash",
+                     "Do not ask while it is `parcial`", "git status --short -- <file>",
+                     "git log -1 --format=%h -- <file>"):
+            with self.subTest(text):
+                self.assertIn(text, hand_over)
+
     def test_nothing_is_committed_before_the_execution_is_approved(self):
         commits = " ".join(self.text.split("**Commits.**")[1].split("**Who wins:**")[0].split())
         self.assertIn("leave the design and the plan uncommitted until the execution is approved",
