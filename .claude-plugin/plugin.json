@@ -1,0 +1,8 @@
+{
+  "name": "kiroku-skills",
+  "description": "Define a project in checkable documents with alpha, and build its pending work with delta",
+  "author": { "name": "Kiroku Solutions" },
+  "repository": "https://github.com/Kiroku-Solutions/Kiroku-Skills",
+  "license": "MIT",
+  "keywords": ["requirements", "adr", "user-stories", "context", "planning"]
+}

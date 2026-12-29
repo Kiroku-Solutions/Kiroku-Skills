@@ -32,24 +32,84 @@ flowchart LR
 
 ## Requirements
 
-- Python 3 with [PyYAML](https://pypi.org/project/PyYAML/), for the checker of `alpha`
 - Git
-- The superpowers plugin, recommended for `delta`. Without it, `delta` follows a shorter route
+- Python 3 with [PyYAML](https://pypi.org/project/PyYAML/), for the checker of `alpha`:
+  `python -m pip install pyyaml`
+- [superpowers](https://github.com/obra/superpowers), recommended for `delta`. Without it, `delta`
+  follows a shorter route. It is installed separately in each agent, as shown below
 
 ## Installation
 
-Install both skills side by side, because `delta` uses the checker of `alpha`. A link keeps them up to
-date with this repository.
+Choose your agent. Each one installs `alpha` and `delta` together, because `delta` uses the checker of
+`alpha`.
+
+| Agent | How it is installed |
+|---|---|
+| [Claude Code](#claude-code) | Plugin |
+| [Codex](#codex) | Plugin |
+| [Antigravity CLI](#antigravity-cli) | Plugin |
+| Any of them, to work on the skills | [Links to a clone](#links-to-a-clone) |
+
+### Claude Code
+
+Inside a session:
+
+```text
+/plugin marketplace add Kiroku-Solutions/Kiroku-Skills
+/plugin install kiroku-skills@kiroku
+/plugin install superpowers@claude-plugins-official
+/reload-plugins
+```
+
+To update, from a terminal, and then start a new session:
+
+```bash
+claude plugin marketplace update kiroku
+claude plugin update kiroku-skills@kiroku
+```
+
+### Codex
+
+From a terminal:
+
+```bash
+codex plugin marketplace add Kiroku-Solutions/Kiroku-Skills
+codex plugin add kiroku-skills@kiroku
+```
+
+For superpowers, open `/plugins` inside Codex, search for it and install it. Start a new session
+afterwards.
+
+To update, refresh the marketplace and add the plugin again:
+
+```bash
+codex plugin marketplace upgrade kiroku
+codex plugin add kiroku-skills@kiroku
+```
+
+### Antigravity CLI
+
+```bash
+agy plugin install https://github.com/Kiroku-Solutions/Kiroku-Skills
+agy plugin install https://github.com/obra/superpowers
+```
+
+To update, run the same commands again.
+
+### Links to a clone
+
+For working on the skills: the agent reads them from your clone, so `git pull` updates them. Do not
+combine this with the plugin in the same agent, or each skill will appear twice.
 
 | Agent | Folder for your skills |
 |---|---|
 | Claude Code | `~/.claude/skills/` |
-| Codex | `~/.agents/skills/` |
+| Codex, Antigravity CLI | `~/.agents/skills/` |
 
 Windows (PowerShell), from the root of this repository:
 
 ```powershell
-$skills = "$HOME\.claude\skills"   # Codex: "$HOME\.agents\skills"
+$skills = "$HOME\.claude\skills"   # Other agents: "$HOME\.agents\skills"
 New-Item -ItemType Directory -Force $skills | Out-Null
 foreach ($name in "alpha", "delta") {
     New-Item -ItemType Junction -Path "$skills\$name" -Target "$PWD\skills\$name"
@@ -59,13 +119,36 @@ foreach ($name in "alpha", "delta") {
 macOS and Linux:
 
 ```bash
-skills=~/.claude/skills   # Codex: ~/.agents/skills
+skills=~/.claude/skills   # Other agents: ~/.agents/skills
 mkdir -p "$skills"
 ln -s "$PWD/skills/alpha" "$PWD/skills/delta" "$skills/"
 ```
 
-Then talk to your agent in English or Spanish: "map this project", "what should we build next?",
-"¿qué sigue?".
+## Usage
+
+Open your agent in the folder of the project and talk to it in English or Spanish. It picks the skill
+from what you ask:
+
+| You want to | Say, for example | Skill |
+|---|---|---|
+| Document an existing project | "map this project", "mapea este repositorio" | `alpha` |
+| Turn an idea into a definition | "I have an idea and want to define it", "tengo una idea y quiero aterrizarla" | `alpha` |
+| Record or change a decision or requirement | "document this decision", "documenta esta decisión" | `alpha` |
+| Know what to build next | "what should we build next?", "¿qué sigue?" | `delta` |
+| Build, fix or close something | "build SHOP-RF-005", "corrige este error" | `delta` |
+
+Start with `alpha`, which creates `context/`, and continue with `delta`. Commit `context/` with the code
+if you want your team to share it: it is plain Markdown and YAML, so each person can use a different
+agent.
+
+To call a skill by name:
+
+| Agent | Command |
+|---|---|
+| Claude Code, plugin | `/kiroku-skills:alpha`, `/kiroku-skills:delta` |
+| Claude Code, links | `/alpha`, `/delta` |
+| Codex | Type `$` and choose the skill, or open `/skills` |
+| Antigravity CLI | `/alpha`, `/delta` |
 
 ## Checking a context folder
 
@@ -79,7 +162,12 @@ It validates the documents, warns when cited code has changed, and regenerates `
 
 ```bash
 python -m unittest discover -s tests
+claude plugin validate .
 ```
+
+The manifests in `.claude-plugin/` serve Claude Code and Codex, and the one in `.antigravity-plugin/`
+serves Antigravity. They have no `version` on purpose: in Claude Code, each commit on `main` counts as
+an update.
 
 ## About Gakusha
 
