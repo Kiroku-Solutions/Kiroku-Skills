@@ -137,6 +137,9 @@ about the others in the message, and does not mean the user prefers to leave the
   invites a yes that settles nothing.
 - If the interface highlights one question or offers buttons, put there the specific question that
   matters most, with its real answers as the buttons, and ask the rest one by one afterwards.
+- Decide which answer you recommend before you fill in the buttons, and make it the first one: the
+  interface may mark the first button as recommended. The message then recommends that same answer.
+  When it is "all but one" or "all three", that answer goes first, ahead of the simpler ones.
 
 ### When the user does not know
 
