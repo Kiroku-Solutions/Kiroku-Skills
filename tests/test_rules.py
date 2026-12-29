@@ -200,6 +200,11 @@ class ContentTests(RuleCase):
         self.assertEqual(self.check("functional-requirement", body, "warning"),
                          ["questions.open"])
 
+    def test_open_questions_are_not_asked_to_be_solved_before_publishing(self):
+        body = BODIES["functional-requirement"] + QUESTION
+        found = rules.check_content(self.context({RF: doc(body=body)}))
+        self.assertIn("Publishing does not wait for them", found[0].fix)
+
     def test_state_values(self):
         body = BODIES["functional-requirement"]
         for bad in (body.replace("pendiente", "hecho"), body.replace("**Estado:** pendiente", "")):

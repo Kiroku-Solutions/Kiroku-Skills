@@ -47,13 +47,20 @@ class ReportCase(unittest.TestCase):
                 RF: doc(related=["DEMO-RNF-001"]),
                 RNF: doc("non-functional-requirement", body=rnf_body)}
 
+    def broken_chain(self):
+        return self.chain() | {RNF: doc("non-functional-requirement", topics=["desconocido"])}
+
 
 class ReadinessTests(ReportCase):
     def test_document_without_questions_is_ready(self):
         self.assertEqual(self.ready({RF: doc()}), {"DEMO-RF-001"})
 
-    def test_open_question_blocks_document(self):
-        docs = {RF: doc(body=with_question("functional-requirement"))}
+    def test_open_question_does_not_block(self):
+        docs = self.chain(with_question("non-functional-requirement"))
+        self.assertEqual(self.ready(docs), {"DEMO-HU-001", "DEMO-RF-001", "DEMO-RNF-001"})
+
+    def test_error_blocks_document_with_questions(self):
+        docs = {RF: doc(topics=["desconocido"], body=with_question("functional-requirement"))}
         self.assertEqual(self.ready(docs), set())
 
     def test_error_blocks_document(self):
@@ -73,12 +80,11 @@ class ReadinessTests(ReportCase):
 
     def test_block_propagates_through_related(self):
         self.assertEqual(len(self.ready(self.chain())), 3)
-        blocked = self.chain(with_question("non-functional-requirement"))
-        self.assertEqual(self.ready(blocked), set())
+        self.assertEqual(self.ready(self.broken_chain()), set())
 
     def test_reason_names_the_blocker(self):
-        docs = self.chain(with_question("non-functional-requirement"))
-        self.assertIn("DEMO-RNF-001", " ".join(readiness(*self.load(docs))["DEMO-RF-001"]))
+        reasons = readiness(*self.load(self.broken_chain()))
+        self.assertIn("DEMO-RNF-001", " ".join(reasons["DEMO-RF-001"]))
 
     def test_cycle_in_related_is_ready(self):
         docs = {RF: doc(related=["DEMO-RNF-001"]),
@@ -97,7 +103,7 @@ class ReadinessTests(ReportCase):
 
     def test_ready_copy_has_no_broken_references(self):
         docs = self.chain()
-        docs["adr/ADR-001.md"] = doc("adr", body=with_question("adr"))
+        docs["adr/ADR-001.md"] = doc("adr", topics=["desconocido"])
         docs["functional-requirement/RF-002.md"] = doc(id="DEMO-RF-002", related=["DEMO-ADR-001"])
         ctx, findings = self.load(docs)
         ready = {i for i, reasons in readiness(ctx, findings).items() if not reasons}
@@ -113,9 +119,9 @@ class ReadinessTests(ReportCase):
 
     def test_ready_output(self):
         root = make_context(self.tmp, {RF: doc(), RNF: doc(
-            "non-functional-requirement", body=with_question("non-functional-requirement"))})
+            "non-functional-requirement", topics=["desconocido"])})
         code, output = self.run_main(root, "--ready")
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 1)
         self.assertIn(f"READY DEMO-RF-001 {RF}", output)
         self.assertRegex(output, r"HELD DEMO-RNF-001 .+")
 
@@ -130,6 +136,22 @@ class IndexTests(ReportCase):
                          "¿Qué plazo hay?", "`scope`", "Ninguna conocida"):
             with self.subTest(expected):
                 self.assertIn(expected, index)
+
+    def test_index_says_which_documents_have_questions(self):
+        from support import DEFAULT_VOCAB
+        docs = {RF: doc(title="Uno", body=with_question("functional-requirement")),
+                RNF: doc("non-functional-requirement", title="Dos")}
+        for language, header, yes in (("es", "| Vigencia | Preguntas abiertas |", "Sí"),
+                                      ("en", "| Status | Open questions |", "Yes")):
+            with self.subTest(language):
+                vocab = DEFAULT_VOCAB.replace("language: es", f"language: {language}")
+                index = render_index(*self.load(docs, vocab=vocab))
+                rows = {line.split("|")[2].strip(): line for line in index.splitlines()
+                        if f"]({RF})" in line or f"]({RNF})" in line}
+                self.assertIn(header, index)
+                self.assertTrue(rows["Uno"].endswith(f"| {yes} |"), rows["Uno"])
+                self.assertTrue(rows["Dos"].endswith("| No |"), rows["Dos"])
+                self.assertNotIn("Gakusha", index)
 
     def test_index_groups_by_level(self):
         docs = self.chain()

@@ -106,6 +106,13 @@ class MetadataReferenceTests(unittest.TestCase):
     def setUp(self):
         self.text = (SKILL / "references" / "metadata.md").read_text(encoding="utf-8")
 
+    def test_open_questions_do_not_hold_a_document(self):
+        self.assertIn("is published with them in sight", " ".join(self.text.split()))
+        for path in (SKILL / "SKILL.md", *(SKILL / "references").glob("*.md")):
+            with self.subTest(path.name):
+                self.assertNotIn("not ready for Gakusha", " ".join(
+                    path.read_text(encoding="utf-8").split()))
+
     def test_metadata_reference_lists_all_kinds_and_codes(self):
         vocabulary = yaml.safe_load((SKILL / "assets/vocabulary.yaml").read_text(encoding="utf-8"))
         self.assertEqual(len(vocabulary["kinds"]), 17)

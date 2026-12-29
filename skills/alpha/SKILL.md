@@ -197,7 +197,7 @@ cannot point to its proof, ask or leave it as an open question.
 3. Fix the document, not the symptom: an origin added only to silence the checker is a false
    statement.
 4. Show a summary of one screen: what is defined, what is missing, any contradictions. Mention
-   how many documents are ready and what holds back the rest.
+   which documents have open questions. They are published with them; only errors hold one back.
 5. Ask whether to correct, continue or stop, and mark the level `closed` in `plan.md` once the
    user accepts it.
 6. From level 2 on, if documents outside the context deal with what you just closed, offer once, in a

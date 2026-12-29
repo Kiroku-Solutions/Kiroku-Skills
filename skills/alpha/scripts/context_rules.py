@@ -331,7 +331,8 @@ def check_content(ctx: Context) -> list[Finding]:
         findings += [f for f in (check(document) for check in checks) if f]
         if questions:
             findings.append(warning("questions.open", document.rel, "It has open questions.",
-                                    "Resolve them with the user before publishing.",
+                                    "Settle with the user the ones that matter for the work. "
+                                    "Publishing does not wait for them.",
                                     document.section(*OPEN_QUESTIONS).line))
     return findings
 
