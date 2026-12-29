@@ -52,10 +52,15 @@ class DeltaTests(unittest.TestCase):
     def test_plan_rules_are_literal(self):
         self.assertIn(PLAN_RULES, self.text)
 
-    def test_checker_command_covers_an_external_context(self):
-        for name, text in (("SKILL.md", self.text), ("closing.md", self.closing)):
+    def test_context_elsewhere_is_the_folder_the_user_names(self):
+        alpha = (ALPHA / "SKILL.md").read_text(encoding="utf-8")
+        for name, text in (("alpha", alpha), ("delta", self.text), ("closing", self.closing)):
             with self.subTest(name):
-                self.assertIn('--published "$GAKUSHA_CONTENT_DIR"', text)
+                self.assertNotIn("GAKUSHA_CONTENT_DIR", text)
+                self.assertNotIn("--published", text)
+        self.assertIn("1. The folder the user names.", alpha)
+        self.assertIn("the folder the user names;", self.text)
+        self.assertIn("--project-root <project>", self.text)
 
     def test_closing_searches_for_the_changed_paths(self):
         # The checker is silent about a dated source while its file has uncommitted changes.

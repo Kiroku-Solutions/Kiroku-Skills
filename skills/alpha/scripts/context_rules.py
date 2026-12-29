@@ -123,11 +123,6 @@ def check_identifiers(ctx: Context) -> list[Finding]:
             findings.append(error("id.single", document,
                                   f"There is more than one `{document.kind}` document.",
                                   "Merge them; each project has one with the full list."))
-        own = (document.meta.get("project"), document.kind)
-        if ctx.published.get(document.id, own) != own:
-            findings.append(error("id.collision", document,
-                                  f"`{document.id}` is published as another document.",
-                                  "Use the next free number."))
     return findings
 
 
@@ -174,8 +169,7 @@ def _check_module(document: Document, modules: set[str]) -> Finding | None:
 
 def check_references(ctx: Context) -> list[Finding]:
     findings = []
-    kinds = {i: kind for i, (_, kind) in ctx.published.items()}
-    kinds.update({d.id: d.kind for d in ctx.documents if d.id})
+    kinds = {d.id: d.kind for d in ctx.documents if d.id}
     for document in ctx.documents:
         targets = [(n, document.meta.get(n)) for n in ("modifies", "superseded_by")]
         targets += [("related", target) for target in document.items("related")]

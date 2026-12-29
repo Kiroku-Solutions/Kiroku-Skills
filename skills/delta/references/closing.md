@@ -91,8 +91,8 @@ requirement or to `fronts.md`.
   Date, type (`error`, `deuda` or `operación`), what happens, and priority (`imprescindible`,
   `importante` or `deseable`). In an English project, `error`, `debt`, `operation`, `essential`,
   `important` and `desirable`.
-- Run the checker with `--write-index`, and `--published "$GAKUSHA_CONTENT_DIR"` when that variable
-  is set. It must end with 0 errors. Never remove a correct reference to get there.
+- Run the checker with `--write-index`. It must end with 0 errors. Never remove a correct reference
+  to get there.
 
 ## 7. Tell the user and hand over
 

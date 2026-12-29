@@ -185,8 +185,8 @@ an update.
 
 ## About Gakusha
 
-Some texts and options mention Gakusha, a knowledge server of Kiroku Solutions. It is optional: both
-skills work the same without it.
+Some texts mention Gakusha, a knowledge service of Kiroku Solutions where the documents of a context
+can be published. It is optional: both skills work the same without it.
 
 ## License
 
