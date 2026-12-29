@@ -192,8 +192,9 @@ recognises both.
 `Estado` says whether the requirement is built; `status` says whether the document still
 holds. A criterion states situation, action and observable result.
 
-Open questions are the last section, present only when there are any. A document that has them,
-or that depends on one that has them, is not ready for Gakusha.
+Open questions are the last section, present only when there are any. A document that has them is
+published with them in sight, because they tell the reader what is still undecided. Only an error
+keeps a document, and the ones that depend on it, from being published.
 
 ## Working files
 

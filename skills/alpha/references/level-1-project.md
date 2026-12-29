@@ -10,8 +10,8 @@ its template:
 | Limitations | `limitation/limitations.md` | `assets/templates/limitations.md` |
 
 Work in that order. Use the topic `general` in the three; modules appear in level 2. Leave
-`related` empty unless one truly rests on another: a document is not ready for Gakusha while
-one it cites has open questions, so a courtesy link holds back both.
+`related` empty unless one truly rests on another: an error in a document also keeps the ones
+that cite it from being published, so a courtesy link holds back both.
 
 ## Before asking
 
