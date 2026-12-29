@@ -1,11 +1,16 @@
-"""List the documents of a project, if Git holds a copy, and what still uses them. Read only."""
+"""List the documents of a project, if Git holds a copy, and what still uses them. Read only.
+
+Exit code: 0 done, 1 a document given to --check cannot be deleted yet, 2 cannot run.
+"""
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import os
 import re
 import subprocess
+import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -13,6 +18,7 @@ from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
+from check_context import _use_utf8, resolve_project_root  # First: it explains a missing PyYAML.
 from context_model import IGNORED_FOLDERS, ORIGIN, load_context, split_metadata, visible
 
 SAVED, BRANCH, CHANGED, NONE = "saved", "branch", "changed", "none"
@@ -28,6 +34,8 @@ GENERATED = {"__pycache__", ".venv", "venv", "bin", "obj", "dist", "build", "tar
              ".next", ".svelte-kit", "worktrees"}
 TEXT_DOCUMENTS = {".md", ".mdx", ".mdc", ".markdown", ".rst", ".adoc"}
 LARGEST = 1_000_000
+COPY_WARNINGS = {NONE: "has no copy in Git", CHANGED: "has unsaved changes",
+                 BRANCH: "is only saved in this branch"}
 
 _LINKS = re.compile(r"""\]\(\s*(?:<([^>\n]*)>|([^)\s]+))          # [text](target), [text](<target>)
                         |^\s*\[[^\]\n]+\]:\s*(\S+)             # [name]: target
@@ -211,3 +219,85 @@ def find_references(root: Path, context: Path,
             scan(name, path.parent, _read(path), "linked" if is_document else "used",
                  name in documents)
     return sorted(found), sorted(broken)
+
+
+def show_inventory(root: Path, context: Path) -> int:
+    paths = find_documents(root, context)
+    held = copies(root, paths)
+    found, broken = find_references(root, context, paths)
+    print(f"CONTEXT {context_copy(context)}")
+    for path in paths:
+        state, commit = held[path]
+        print(f"DOC {state} {commit or '-'} {digest(root / path)} {path}")
+        for r in found:
+            if r.target == path:
+                print(f"  {r.kind} {r.source}:{r.line}")
+    for r in broken:
+        print(f"BROKEN {r.source}:{r.line} {r.target}")
+    without = sum(state == NONE for state, _ in held.values())
+    print(f"{len(paths)} documents, {without} without a copy, {len(broken)} broken links")
+    return 0
+
+
+def _refusal(root: Path, path: str, seen: str, documents: set[str]) -> str:
+    if not (root / path).is_file():
+        return "does not exist"
+    if path not in documents or path == "AGENTS.md":
+        return "is not a document that can be retired"
+    if not seen:
+        return "has no fingerprint; write it as path@fingerprint"
+    return "" if digest(root / path) == seen else "changed after it was compared"
+
+
+def check_before_deleting(root: Path, context: Path, items: list[str]) -> int:
+    """Say what stops each `path@fingerprint` from being deleted, and what is worth knowing."""
+    pairs = [(path.replace("\\", "/"), seen) for path, _, seen in
+             (item.rpartition("@") if "@" in item else (item, "", "") for item in items)]
+    documents = set(find_documents(root, context))
+    refused = {path: _refusal(root, path, seen, documents) for path, seen in pairs}
+    valid = [path for path, reason in refused.items() if not reason]
+    held = copies(root, valid)
+    found = [r for r in find_references(root, context, valid)[0] if r.source not in valid]
+    errors = warnings = 0
+    for path, reason in refused.items():
+        used = [r for r in found if r.target == path]
+        stops = [reason] if reason else [f"is still {r.kind} {r.source}:{r.line}"
+                                         for r in used if r.kind != "used"]
+        notes = [f"is used {r.source}:{r.line}" for r in used if r.kind == "used"]
+        if path in held and held[path][0] in COPY_WARNINGS:
+            notes.append(COPY_WARNINGS[held[path][0]])
+        for level, lines in (("ERROR", stops), ("WARNING", notes)):
+            for line in lines:
+                print(f"{level} {path} {line}")
+        if not stops and not notes:
+            print(f"OK {path}")
+        errors, warnings = errors + len(stops), warnings + len(notes)
+    print(f"{len(refused)} documents, {errors} errors, {warnings} warnings")
+    return 1 if errors else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    _use_utf8()
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("context", type=Path, help="folder that holds the context")
+    parser.add_argument("--project-root", type=Path,
+                        help="project the documents belong to; default: the parent of context/")
+    parser.add_argument("--check", nargs="+", metavar="PATH@FINGERPRINT",
+                        help="right before deleting: say if each document changed or is in use")
+    args = parser.parse_args(argv)
+
+    for folder in (args.context, args.project_root):
+        if folder and not folder.is_dir():
+            print(f"The folder does not exist: {folder}", file=sys.stderr)
+            return 2
+    root = resolve_project_root(args.context, args.project_root)
+    if root is None:
+        print("Say which project it is with --project-root.", file=sys.stderr)
+        return 2
+    if args.check:
+        return check_before_deleting(root, args.context, args.check)
+    return show_inventory(root, args.context)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

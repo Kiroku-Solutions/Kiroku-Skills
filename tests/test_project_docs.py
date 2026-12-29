@@ -1,3 +1,5 @@
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,7 +7,7 @@ from pathlib import Path
 from support import doc, git, make_repo
 
 from project_docs import (BRANCH, CHANGED, NONE, SAVED, context_copy, copies, digest,
-                          find_documents, find_references)
+                          find_documents, find_references, main)
 
 ORDERS = "docs/orders.md"
 
@@ -210,6 +212,110 @@ class ReferenceTests(ProjectCase):
         self.assertEqual([(r.source, r.line, r.target) for r in self.references(root)[1]],
                          [("CLAUDE.md", 1, "AGENTS.md"), ("README.md", 5, "docs/gone.md"),
                           ("README.md", 1, "docs/missing.md"), (ORDERS, 1, "nothing.md")])
+
+
+class CommandTests(ProjectCase):
+    def run_main(self, *args):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = main([str(arg) for arg in args])
+        return code, output.getvalue().splitlines()
+
+    def check(self, root, *paths):
+        items = [f"{path}@{digest(root / path)}" for path in paths]
+        return self.run_main(root / "context", "--check", *items)
+
+    def test_inventory(self):
+        root = self.repo({ORDERS: "x", "README.md": "[a](docs/orders.md) [b](docs/missing.md)",
+                          "context/constraint/x.md": cites(ORDERS)})
+        self.write(root, "docs/notes.md")
+        commit = copies(root, [ORDERS])[ORDERS][1]
+        code, lines = self.run_main(root / "context")
+        self.assertEqual(code, 0)
+        self.assertEqual(lines, [
+            "CONTEXT saved",
+            f"DOC saved {commit} {digest(root / 'README.md')} README.md",
+            f"DOC none - {digest(root / 'docs/notes.md')} docs/notes.md",
+            f"DOC saved {commit} {digest(root / ORDERS)} docs/orders.md",
+            "  linked README.md:1",
+            "  cited context/constraint/x.md:1",
+            "BROKEN README.md:1 docs/missing.md",
+            "3 documents, 1 without a copy, 1 broken links"])
+
+    def test_check_accepts_a_document_nobody_uses(self):
+        root = self.repo({ORDERS: "x", "context/fronts.md": "x"})
+        self.assertEqual(self.check(root, ORDERS),
+                         (0, ["OK docs/orders.md", "1 documents, 0 errors, 0 warnings"]))
+        code, lines = self.run_main(root / "context", "--check",
+                                    f"docs\\orders.md@{digest(root / ORDERS)}")
+        self.assertEqual((code, lines[0]), (0, "OK docs/orders.md"))
+
+    def test_check_refuses(self):
+        root = self.repo({ORDERS: "x", "docs/linked.md": "x", "docs/cited.md": "x", "src/a.py": "x",
+                          "AGENTS.md": "x", "README.md": "\n[a](docs/linked.md)",
+                          "context/constraint/x.md": cites("docs/cited.md")})
+        cases = {
+            f"{ORDERS}@000000000000": "ERROR docs/orders.md changed after it was compared",
+            ORDERS: "ERROR docs/orders.md has no fingerprint; write it as path@fingerprint",
+            "docs/gone.md@000000000000": "ERROR docs/gone.md does not exist",
+            f"src/a.py@{digest(root / 'src/a.py')}":
+                "ERROR src/a.py is not a document that can be retired",
+            f"AGENTS.md@{digest(root / 'AGENTS.md')}":
+                "ERROR AGENTS.md is not a document that can be retired",
+            f"docs/linked.md@{digest(root / 'docs/linked.md')}":
+                "ERROR docs/linked.md is still linked README.md:2",
+            f"docs/cited.md@{digest(root / 'docs/cited.md')}":
+                "ERROR docs/cited.md is still cited context/constraint/x.md:1"}
+        for item, line in cases.items():
+            with self.subTest(item):
+                self.assertEqual(self.run_main(root / "context", "--check", item),
+                                 (1, [line, "1 documents, 1 errors, 0 warnings"]))
+
+    def test_check_warns_about_code_and_copies(self):
+        root = self.repo({ORDERS: "x", "docs/used.md": "x", "context/fronts.md": "x",
+                          "src/a.py": "docs/used.md"})
+        git(root, "switch", "-q", "-c", "work")
+        self.write(root, "docs/branch.md")
+        git(root, "add", "docs/branch.md")
+        git(root, "commit", "-q", "-m", "branch")
+        self.write(root, ORDERS, "other")
+        self.write(root, "docs/new.md")
+        code, lines = self.check(root, "docs/used.md", ORDERS, "docs/new.md", "docs/branch.md")
+        self.assertEqual((code, lines), (0, [
+            "WARNING docs/used.md is used src/a.py:1",
+            "WARNING docs/orders.md has unsaved changes",
+            "WARNING docs/new.md has no copy in Git",
+            "WARNING docs/branch.md is only saved in this branch",
+            "4 documents, 0 errors, 4 warnings"]))
+
+    def test_documents_that_leave_together_do_not_block_each_other(self):
+        root = self.repo({"docs/agents/coder.md": "[t](tester.md)", "context/fronts.md": "x",
+                          "docs/agents/tester.md": "[c](coder.md)"})
+        self.assertEqual(self.check(root, "docs/agents/coder.md", "docs/agents/tester.md")[0], 0)
+        self.assertEqual(self.check(root, "docs/agents/coder.md")[0], 1)
+
+    def test_missing_copy_is_never_an_error(self):
+        root = self.folder({ORDERS: "x", "context/fronts.md": "x"})
+        self.assertEqual(self.check(root, ORDERS),
+                         (0, ["WARNING docs/orders.md has no copy in Git",
+                              "1 documents, 0 errors, 1 warnings"]))
+
+    def test_nothing_is_written_and_no_content_is_shown(self):
+        root = self.repo({ORDERS: "private-sentence", "README.md": "[a](docs/orders.md)",
+                          "context/constraint/x.md": cites(ORDERS)})
+        before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        output = self.run_main(root / "context")[1] + self.check(root, ORDERS)[1]
+        self.assertEqual(before, {p: p.read_bytes() for p in root.rglob("*") if p.is_file()})
+        self.assertNotIn("private-sentence", "\n".join(output))
+
+    def test_cannot_run(self):
+        drafts = self.folder({"plan.md": "x"}, "drafts")
+        self.assertEqual(self.run_main(self.tmp / "missing")[0], 2)
+        code, lines = self.run_main(drafts)
+        self.assertEqual(code, 2)
+        self.assertIn("--project-root", lines[0])
+        root = self.repo({ORDERS: "x"})
+        self.assertEqual(self.run_main(drafts, "--project-root", root)[0], 0)
 
 
 if __name__ == "__main__":
