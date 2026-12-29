@@ -90,10 +90,10 @@ level.
 - **`related`** names the requirement or constraint that motivated it.
 - Without a decision there is no ADR. An undecided matter is an open question.
 
-**ADRs that already exist** in the project, for example in `docs/adr/`, stay as they are. For each
-one that still holds, write a short document here that summarises it, with the same number and the
-file in `sources`. If the project has a rule that new ones go there too, ask where to write them
-before the first.
+**ADRs that already exist** in the project, for example in `docs/adr/`, stay as they are until the
+user asks to consolidate. For each one that still holds, write a short document here that summarises
+it, with the same number and the file in `sources`. If the project has a rule that new ones go there
+too, ask where to write them before the first.
 
 An accepted ADR is not rewritten when the decision changes. Write a new one, and in the old one
 set `status: superseded` and `superseded_by`.

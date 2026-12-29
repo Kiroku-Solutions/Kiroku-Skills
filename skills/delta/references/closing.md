@@ -75,6 +75,10 @@ current one for that file, check it in the same way and cite it.
 Does the change remove a limitation, add or upgrade a technology, or go against a decision? Propose
 the correction to the user. A decision that is hard to reverse becomes an ADR, with `alpha`.
 
+Read the design of this front too, if there is one. Whatever still holds and is only there goes, with
+the user, to an ADR or to the conventions of its technology. What was left undone goes to the
+requirement or to `fronts.md`.
+
 ## 6. Tidy the list and the index
 
 - If the front was a line in `fronts.md`, delete it: Git and the tests keep the history.
@@ -99,5 +103,18 @@ later. Then:
   `superpowers:finishing-a-development-branch`. A squash or a rebase changes the hashes you cited; if
   the user chooses one, cite the new ones afterwards.
 - **Uncommitted:** say so and offer the commit, unless the user already said no.
+
+**The design and the plan of this front** have done their job when the requirement ends `implementado`,
+and left in the project they may mislead the next agent. Ask what to do with them: keep them, delete
+them or back them up first. Whoever works on the project decides; do not require a commit, and delete
+nothing without a yes. So that they can decide, look first and tell them:
+
+- Whether Git holds a copy of each one: `git ls-tree --name-only HEAD -- <file>` shows the file and
+  `git status --short -- <file>` shows nothing. If not, say that deleting it is final.
+- That a squash would leave them out of the history, if they are only in this branch.
+- What still names them: search the project for their path, and fix it if they go.
+
+Ask about the ones of this front only. Do not ask while it is `parcial`, because they are still needed,
+nor when the front had neither. Older ones are cleaned up with `alpha`.
 
 Propose the next front, or stopping, in one sentence.

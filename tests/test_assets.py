@@ -64,6 +64,7 @@ AGENTS_BLOCK = """\
 - Before changing behaviour, read the requirement, stories and decisions that cover it. Do not ask
   again what they already answer.
 - If a request contradicts them, say so before writing code.
+- If another document contradicts them, `context/` holds.
 - To choose, build, fix or close pending work, use the `delta` skill. To define or change what was
   agreed, use `alpha`.
 - If an agreed criterion turns out to be wrong or incomplete, stop and ask, even while executing a
@@ -116,7 +117,7 @@ class MetadataReferenceTests(unittest.TestCase):
 
     def test_metadata_reference_lists_heading_equivalents(self):
         headings = {h for sections in SECTIONS.values() for h in sections}
-        for heading in headings | {"Preguntas abiertas"}:
+        for heading in headings | {"Preguntas abiertas", "Consolidación"}:
             with self.subTest(heading):
                 self.assertRegex(self.text, rf"(?m)^\| {heading} \| .+ \|$")
         for spanish, english in (("persona", "person"), ("delegada", "delegated"),
@@ -162,6 +163,47 @@ class SkillTests(unittest.TestCase):
             with self.subTest(guide):
                 self.assertTrue((SKILL / "references" / f"{guide}.md").is_file())
         self.assertNotIn("not available yet", self.text)
+
+
+class ConsolidateTests(unittest.TestCase):
+    def setUp(self):
+        guide = (SKILL / "references/consolidate.md").read_text(encoding="utf-8")
+        self.guide = " ".join(guide.replace("**", "").split())
+        self.skill = " ".join((SKILL / "SKILL.md").read_text(encoding="utf-8").split())
+
+    def test_the_person_decides(self):
+        for text in ("Whoever works on the project decides whether each document goes or stays, and "
+                     "whether to back it up in Git first. Recommend and explain; never require either.",
+                     "These files have no copy: once deleted, they cannot be recovered.",
+                     "Do not commit, and do not make the user commit.",
+                     "A rule that limits agents never disappears inside a clean-up. Name it on its own, "
+                     "say what would stop being forbidden, and wait for a yes to that rule."):
+            with self.subTest(text):
+                self.assertIn(text, self.guide)
+
+    def test_guide_uses_the_script_and_keeps_the_table(self):
+        for text in ("scripts/project_docs.py", "--check", "`## Consolidación`", "`## Consolidation`",
+                     "Do not translate it: its heading is how `alpha` and `delta` know"):
+            with self.subTest(text):
+                self.assertIn(text, self.guide)
+
+    def test_guide_covers_what_the_review_found(self):
+        for text in ("The new `AGENTS.md`, if it changes, and each rule that needs a yes of its own",
+                     "git show 51d67e5:./docs/orders.md", "Delete only what that command accepts",
+                     "For `changed`, the commit holds an older version: cite it as if it had no copy",
+                     "`context/superpowers/`"):
+            with self.subTest(text):
+                self.assertIn(text, self.guide)
+
+    def test_skill_offers_it_and_limits_it(self):
+        for text in ("| The user asks to consolidate, or to clean up old documentation or agent files | "
+                     "**Consolidate.** Read `references/consolidate.md` |",
+                     "From level 2 on, if documents outside the context deal with what you just closed, "
+                     "offer once, in a sentence, to consolidate them. Drop it if the user declines.",
+                     "Consolidating is an exception, limited to what the user approved there.",
+                     "never moved or edited, unless the user consolidates them"):
+            with self.subTest(text):
+                self.assertIn(text, self.skill)
 
 
 if __name__ == "__main__":

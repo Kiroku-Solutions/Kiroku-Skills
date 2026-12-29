@@ -137,6 +137,7 @@ from what you ask:
 | Document an existing project | "map this project", "mapea este repositorio" | `alpha` |
 | Turn an idea into a definition | "I have an idea and want to define it", "tengo una idea y quiero aterrizarla" | `alpha` |
 | Record or change a decision or requirement | "document this decision", "documenta esta decisión" | `alpha` |
+| Retire old docs that `context/` replaces | "consolidate the documentation", "limpia los docs viejos" | `alpha` |
 | Know what to build next | "what should we build next?", "¿qué sigue?" | `delta` |
 | Build, fix or close something | "build SHOP-RF-005", "corrige este error" | `delta` |
 
@@ -160,6 +161,16 @@ python skills/alpha/scripts/check_context.py path/to/context --project-root path
 ```
 
 It validates the documents, warns when cited code has changed, and regenerates `index.md`.
+
+## Checking the old documentation
+
+```bash
+python skills/alpha/scripts/project_docs.py path/to/context --project-root path/to/project
+```
+
+It lists the documents and agent files outside the context, whether Git holds a copy of each one, what
+still uses them, and the links that lead nowhere. It only reads: `alpha` uses it when you ask it to
+consolidate, and you decide what is deleted and what is backed up first.
 
 ## Development
 

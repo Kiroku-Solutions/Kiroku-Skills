@@ -5,6 +5,7 @@
 - Before changing behaviour, read the requirement, stories and decisions that cover it. Do not ask
   again what they already answer.
 - If a request contradicts them, say so before writing code.
+- If another document contradicts them, `context/` holds.
 - To choose, build, fix or close pending work, use the `delta` skill. To define or change what was
   agreed, use `alpha`.
 - If an agreed criterion turns out to be wrong or incomplete, stop and ask, even while executing a
