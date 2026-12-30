@@ -200,6 +200,9 @@ cannot point to its proof, ask or leave it as an open question.
 6. From level 2 on, if documents outside the context deal with what you just closed, offer once, in a
    sentence, to consolidate them. Drop it if the user declines.
 
+After merging into the reference branch, a person can publish the context to Gakusha with
+`scripts/publish_context.py`; mention it, and never run it yourself.
+
 When a level contradicts one above, show the clash and agree on which one changes.
 
 ## 7. Safety

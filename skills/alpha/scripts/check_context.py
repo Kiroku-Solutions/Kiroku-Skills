@@ -17,7 +17,7 @@ from context_report import readiness, render_index
 from context_rules import redact, run_rules
 
 
-def _use_utf8() -> None:
+def use_utf8() -> None:
     # Windows consoles default to a legacy code page that cannot print every title.
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -32,7 +32,7 @@ def resolve_project_root(context_root: Path, given: Path | None) -> Path | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    _use_utf8()
+    use_utf8()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("context", type=Path, help="folder that holds the documents")
     parser.add_argument("--project-root", type=Path,

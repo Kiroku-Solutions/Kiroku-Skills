@@ -118,3 +118,6 @@ Ask about the ones of this front only. Do not ask while it is `parcial`, because
 nor when the front had neither. Older ones are cleaned up with `alpha`.
 
 Propose the next front, or stopping, in one sentence.
+
+A person can publish `context/` to Gakusha after merging into the reference branch, with
+`publish_context.py` of `alpha`; mention it, and never run it yourself.

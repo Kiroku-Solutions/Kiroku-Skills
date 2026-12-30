@@ -162,6 +162,46 @@ python skills/alpha/scripts/check_context.py path/to/context --project-root path
 
 It validates the documents, warns when cited code has changed, and regenerates `index.md`.
 
+## Publishing to Gakusha
+
+```bash
+python skills/alpha/scripts/publish_context.py path/to/project --branch main
+```
+
+It publishes the `context/` that is pushed to the reference branch of the project: the commit on the
+remote, never your folder. It first runs the checker on that commit, and any error stops the whole
+publication. It warns you about the changes in `context/` that are left out because they are not
+committed, or not in the published commit. It changes no file and no local branch of your project.
+
+It needs a Gakusha server and a token with permission to publish:
+
+| Variable | What it holds |
+|---|---|
+| `GAKUSHA_PUBLISH_TOKEN` | The token. It is never taken as an argument nor shown |
+| `GAKUSHA_URL` | The address of Gakusha; default `http://127.0.0.1:8080`. Plain `http` is only accepted for `127.0.0.1` and `localhost` |
+
+To set the token without leaving it in the history of your shell, paste it when asked:
+
+```powershell
+$env:GAKUSHA_PUBLISH_TOKEN = [Net.NetworkCredential]::new("", (Read-Host "Token" -AsSecureString)).Password
+$env:GAKUSHA_URL = "https://gakusha.example.com"   # Only if it is not on this machine.
+```
+
+```bash
+read -rs GAKUSHA_PUBLISH_TOKEN && export GAKUSHA_PUBLISH_TOKEN
+export GAKUSHA_URL=https://gakusha.example.com   # Only if it is not on this machine.
+```
+
+| Option | Use |
+|---|---|
+| `--branch B` | The reference branch. Needed the first time; afterwards Gakusha remembers it |
+| `--remote R` | The remote to read from; default `origin` |
+| `--dry-run` | Checks and lists the documents, the commit and the authors, and sends nothing |
+| `--accept-rewrite` | Publishes although the branch was rewritten or went back |
+
+Only the name of each author is sent, not the e-mail address. The exit code is 0 when it was published
+or nothing had changed, 1 when it was refused, and 2 when it could not run or connect.
+
 ## Checking the old documentation
 
 ```bash
@@ -185,8 +225,9 @@ an update.
 
 ## About Gakusha
 
-Some texts mention Gakusha, a knowledge service of Kiroku Solutions where the documents of a context
-can be published. It is optional: both skills work the same without it.
+Gakusha is a knowledge service of Kiroku Solutions where the documents of a context can be
+published, as described in [Publishing to Gakusha](#publishing-to-gakusha). It is optional: both
+skills work the same without it.
 
 ## License
 

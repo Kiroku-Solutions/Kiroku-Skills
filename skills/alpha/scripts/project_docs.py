@@ -20,7 +20,7 @@ from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
-from check_context import _use_utf8, resolve_project_root  # First: it explains a missing PyYAML.
+from check_context import use_utf8, resolve_project_root  # First: it explains a missing PyYAML.
 from context_model import ORIGIN, load_context, split_metadata, visible
 from context_rules import git_environment
 
@@ -371,7 +371,7 @@ def check_before_deleting(root: Path, context: Path, items: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    _use_utf8()
+    use_utf8()
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("context", type=Path, help="folder that holds the context")
     parser.add_argument("--project-root", type=Path,

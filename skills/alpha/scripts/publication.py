@@ -33,7 +33,7 @@ class PublicationError(Exception):
         self.findings = findings or []
 
 
-def _run(root: Path, *args: str) -> subprocess.CompletedProcess:
+def run_git(root: Path, *args: str) -> subprocess.CompletedProcess:
     command = ["git", "-C", str(root), *args]
     environment = {**git_environment(), "GIT_LFS_SKIP_SMUDGE": "1"}
     try:
@@ -42,27 +42,27 @@ def _run(root: Path, *args: str) -> subprocess.CompletedProcess:
         raise PublicationError("Git is not installed or is not in PATH.") from None
 
 
-def _git(root: Path, *args: str) -> bytes:
-    result = _run(root, *args)
+def git_output(root: Path, *args: str) -> bytes:
+    result = run_git(root, *args)
     if result.returncode:
         message = result.stderr.decode("utf-8", errors="replace").strip()
         raise PublicationError(redact(f"Git failed: {message}"))
     return result.stdout
 
 
-def _line(root: Path, *args: str) -> str:
-    return _git(root, *args).decode("utf-8", errors="replace").rstrip("\r\n")
+def git_line(root: Path, *args: str) -> str:
+    return git_output(root, *args).decode("utf-8", errors="replace").rstrip("\r\n")
 
 
-def _prefix(project_root: Path) -> str:
+def project_prefix(project_root: Path) -> str:
     """Where the project sits inside its repository: empty, or ending in `/`."""
-    return _line(project_root, "rev-parse", "--show-prefix")
+    return git_line(project_root, "rev-parse", "--show-prefix")
 
 
 def _discard(project_root: Path, copy: Path) -> None:
     remove = (*_PLAIN, "worktree", "remove", "--force", "--force", str(copy))
     with contextlib.suppress(PublicationError):
-        _run(project_root, *remove)
+        run_git(project_root, *remove)
     shutil.rmtree(copy.parent, ignore_errors=True)
     for wait in _WAITS:
         if not copy.parent.exists():
@@ -74,25 +74,25 @@ def _discard(project_root: Path, copy: Path) -> None:
     # If Git refused a half-made copy, it drops the registration now that the folder is gone.
     # Never `worktree prune`: it would also drop registrations that are not ours.
     with contextlib.suppress(PublicationError):
-        _run(project_root, *remove)
+        run_git(project_root, *remove)
 
 
 @contextlib.contextmanager
 def checkout(project_root: Path, commit: str) -> Iterator[Path]:
     """Extract the commit to a temporary folder and give the project's root inside it."""
-    prefix = _prefix(project_root)
+    prefix = project_prefix(project_root)
     temp = Path(tempfile.mkdtemp(prefix="ap-"))
     copy = temp / "c"  # Short, for the path limit of Windows.
     try:
         plain = (*_PLAIN, "-c", f"core.hooksPath={temp / 'no-hooks'}")
         # Hooks set in the configuration ignore hooksPath and run when `worktree add` checks
         # out, so the files are written afterwards.
-        _git(project_root, *plain, "worktree", "add", "--no-checkout", "--detach", str(copy),
+        git_output(project_root, *plain, "worktree", "add", "--no-checkout", "--detach", str(copy),
              commit)
         # The reset overwrites files: never without proof that it acts on the copy.
-        if not os.path.samefile(_line(copy, "rev-parse", "--show-toplevel"), copy):
+        if not os.path.samefile(git_line(copy, "rev-parse", "--show-toplevel"), copy):
             raise PublicationError("Git does not see the temporary copy as its own checkout.")
-        _git(copy, *plain, "reset", "--hard", "--quiet", "--no-recurse-submodules")
+        git_output(copy, *plain, "reset", "--hard", "--quiet", "--no-recurse-submodules")
         yield copy / prefix
     finally:
         _discard(project_root, copy)
@@ -103,17 +103,17 @@ def _is_document(path: str) -> bool:
     return path.lower().endswith(".md") and not is_left_out(PurePosixPath(path))
 
 
-def _known(project_root: Path, commit: str) -> bool:
-    return _run(project_root, "rev-parse", "--verify", "--quiet", "--end-of-options",
+def has_commit(project_root: Path, commit: str) -> bool:
+    return run_git(project_root, "rev-parse", "--verify", "--quiet", "--end-of-options",
                 f"{commit}^{{commit}}").returncode == 0
 
 
 def commits_by_path(project_root: Path, base: str | None, commit: str) -> dict[str, list[dict]]:
     """Say who changed each document after `base`, newest first, deleted documents included."""
-    folder = f"{_prefix(project_root)}context/"
-    revisions = f"{base}..{commit}" if base and _known(project_root, base) else commit
+    folder = f"{project_prefix(project_root)}context/"
+    revisions = f"{base}..{commit}" if base and has_commit(project_root, base) else commit
     # -c lists what a merge changed itself; --full-history keeps the branches it discarded.
-    output = _git(project_root, "log", "-z", "-c", "--name-status", "--no-renames", "--no-relative",
+    output = git_output(project_root, "log", "-z", "-c", "--name-status", "--no-renames", "--no-relative",
                   "--root",
                   "--full-history", "--no-show-signature", "--encoding=UTF-8",
                   "--format=%x01%H%x00%an%x00%aI", revisions, "--", "context")
@@ -132,7 +132,7 @@ def commits_by_path(project_root: Path, base: str | None, commit: str) -> dict[s
 
 def _reject_links(project_root: Path, commit: str) -> None:
     """A link is checked through to its target, but Git holds only the target's name."""
-    listed = _git(project_root, "ls-tree", "-r", "-z", commit, "--", "context")
+    listed = git_output(project_root, "ls-tree", "-r", "-z", commit, "--", "context")
     for entry in listed.decode("utf-8", errors="replace").split("\0"):
         details, _, path = entry.partition("\t")
         rel = path.removeprefix("context/")
@@ -163,7 +163,7 @@ def _check(project_root: Path, commit: str) -> tuple[Context, list[Finding]]:
 
 def _content(project_root: Path, commit: str, path: str) -> str:
     # From Git, not from a folder: line endings and the BOM must arrive as committed.
-    return _git(project_root, "cat-file", "blob", f"{commit}:./context/{path}").decode("utf-8")
+    return git_output(project_root, "cat-file", "blob", f"{commit}:./context/{path}").decode("utf-8")
 
 
 def _shared_vocabulary() -> dict:
@@ -176,7 +176,7 @@ def _shared_vocabulary() -> dict:
 def build(project_root: Path, commit: str, branch: str, base: str | None,
           accept_rewrite: bool) -> dict:
     """Return the body of the publication, or raise PublicationError."""
-    commit = _line(project_root, "rev-parse", "--verify", "--end-of-options",
+    commit = git_line(project_root, "rev-parse", "--verify", "--end-of-options",
                    f"{commit}^{{commit}}")
     with checkout(project_root, commit) as copy:
         try:

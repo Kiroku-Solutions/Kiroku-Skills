@@ -1,0 +1,701 @@
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from support import DEFAULT_VOCAB, SCRIPTS, doc, git
+
+import gakusha_client
+import publication
+from publish_context import main
+
+RF = "functional-requirement/RF-001.md"
+ADR = "adr/ADR-001.md"
+TOKEN = "gk" + "s_" + "fake0token" * 3
+# Not shaped like any known credential, so only knowing it can hide it.
+PLAIN_TOKEN = "plain-fake-token-for-tests"
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def not_published(code="not-published"):
+    return 404, {"error": code, "message": "none", "findings": []}
+
+
+def served(commit, branch="main", revision=3):
+    return 200, {"branch": branch, "commit": commit, "revision": revision}
+
+
+def created(status=201, added=2, changed=0, retired=0):
+    return status, {"revision": 4, "commit": "0" * 40, "added": added, "changed": changed,
+                    "retired": retired, "embedded": 0}
+
+
+def refusal(status, error, message="Said by the server.", **more):
+    return status, {"error": error, "message": message, "findings": [], **more}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def answer(self):
+        server = self.server
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length)
+        server.requests.append((self.command, self.path, dict(self.headers), body))
+        queue = server.answers[self.command]
+        status, data = queue.pop(0) if len(queue) > 1 else queue[0]
+        if status == "drop":
+            self.close_connection = True
+            return
+        if status == "hang":
+            server.release.wait(10)
+            return
+        raw = data if isinstance(data, bytes) else json.dumps(data).encode("utf-8")
+        self.send_response(status)
+        if 300 <= status < 400:
+            self.send_header("Location", server.location)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    do_GET = do_PUT = answer
+
+    def log_message(self, *args):
+        pass
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        pass  # A client that stops waiting is part of some tests.
+
+
+def start_server(case):
+    server = Server(("127.0.0.1", 0), Handler)
+    server.requests = []
+    server.answers = {"GET": [not_published()], "PUT": [created()]}
+    server.release = threading.Event()
+    server.location = ""
+    server.url = f"http://127.0.0.1:{server.server_address[1]}"
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+    thread.start()
+    case.addCleanup(server.server_close)
+    case.addCleanup(server.shutdown)
+    case.addCleanup(server.release.set)
+    return server
+
+
+def write(root, files):
+    for rel, content in files.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8", newline="\n")
+
+
+def commit(root, files=None):
+    write(root, files or {})
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "--allow-empty", "-m", "change")
+    return git(root, "rev-parse", "HEAD")
+
+
+def context_files(docs, vocabulary=DEFAULT_VOCAB):
+    files = {f"context/{rel}": text for rel, text in docs.items()}
+    return {**files, "context/vocabulary.yaml": vocabulary}
+
+
+def setUpModule():
+    """Make the pushed project once: each test gets a copy, which is much faster."""
+    global TEMPLATE, FIRST
+    temp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(temp.cleanup)
+    TEMPLATE = Path(temp.name).resolve()
+    remote, root = TEMPLATE / "remote.git", TEMPLATE / "repo"
+    remote.mkdir()
+    root.mkdir()
+    with mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"):
+        git(remote, "init", "-q", "--bare", "-b", "main")
+        git(root, "init", "-q", "-b", "main")
+        git(root, "config", "core.autocrlf", "true")
+        git(root, "remote", "add", "origin", "../remote.git")  # Relative: a copy keeps working.
+        FIRST = commit(root, context_files({RF: doc()}))
+        git(root, "push", "-q", "origin", "main")
+
+
+class CommandCase(unittest.TestCase):
+    """A project with its context pushed to a local bare repository, and a fake Gakusha."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp = Path(temp.name).resolve()
+        self.scratch = self.tmp / "scratch"
+        self.scratch.mkdir()
+        patch = mock.patch.object(tempfile, "tempdir", str(self.scratch))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.server = start_server(self)
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name in list(os.environ):
+            if name.upper().endswith("_PROXY") or name.upper().startswith("GAKUSHA_"):
+                del os.environ[name]
+        os.environ.update(GAKUSHA_URL=self.server.url, GAKUSHA_PUBLISH_TOKEN=TOKEN,
+                          GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        shutil.copytree(TEMPLATE, self.tmp, dirs_exist_ok=True)
+        self.remote, self.root, self.first = self.tmp / "remote.git", self.tmp / "repo", FIRST
+
+    def write(self, files):
+        write(self.root, files)
+
+    def commit(self, files=None):
+        return commit(self.root, files)
+
+    def context(self, docs=None, vocabulary=DEFAULT_VOCAB):
+        return self.commit(context_files(docs or {RF: doc()}, vocabulary))
+
+    def push(self, branch="main"):
+        git(self.root, "push", "-q", "-f", "origin", f"HEAD:refs/heads/{branch}")
+
+    def run_main(self, *args, root=None):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = main([str(root or self.root), *args])
+        self.assertNotIn("Traceback", output.getvalue())
+        return code, output.getvalue()
+
+    def publish(self, *args):
+        return self.run_main("--branch", "main", *args)
+
+    def sent(self, method="PUT"):
+        return [r for r in self.server.requests if r[0] == method]
+
+    def body(self):
+        return json.loads(self.sent()[-1][3])
+
+    def assert_nothing_left(self):
+        listed = git(self.root, "worktree", "list", "--porcelain")
+        self.assertEqual(listed.count("worktree "), 1, listed)
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
+
+class PublishTests(CommandCase):
+    def test_publishes_the_remote_branch_not_the_local_one(self):
+        self.commit({f"context/{RF}": doc(title="Sin subir")})
+        branches = git(self.root, "for-each-ref", "refs/heads")
+        code, output = self.publish()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.body()["commit"], self.first)
+        self.assertEqual(self.body()["documents"], [{"path": RF, "content": doc()}])
+        self.assertEqual(git(self.root, "for-each-ref", "refs/heads"), branches)
+        self.assertFalse((self.root / ".git" / "FETCH_HEAD").exists())
+        self.assert_nothing_left()
+
+    def test_request_and_success_line(self):
+        self.server.answers["PUT"] = [created(added=2, changed=1, retired=3)]
+        code, output = self.publish()
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"Published `demo`: revision 4, branch main, commit {self.first[:7]}: "
+                      "2 added, 1 changed, 3 removed.", output)
+        method, path, headers, _ = self.sent()[0]
+        self.assertEqual(path, "/projects/demo/context")
+        self.assertEqual(headers["Authorization"], f"Bearer {TOKEN}")
+        self.assertEqual(headers["Content-Type"], "application/json")
+        self.assertEqual((self.body()["branch"], self.body()["baseCommit"]), ("main", None))
+        self.assertIs(self.body()["acceptRewrite"], False)
+
+    def test_counts_may_come_as_lists(self):
+        self.server.answers["PUT"] = [created(added=["A", "B"], changed=[], retired=["C"])]
+        self.assertIn("2 added, 0 changed, 1 removed", self.publish()[1])
+
+    def test_unchanged_is_said(self):
+        self.server.answers = {"GET": [served(self.first)], "PUT": [created(200, 0)]}
+        code, output = self.run_main()
+        self.assertEqual(code, 0, output)
+        self.assertIn("`demo` was already published: revision 4", output)
+
+    def test_first_time_requires_branch(self):
+        code, output = self.run_main()
+        self.assertEqual(code, 2, output)
+        self.assertIn(f'python "{SCRIPTS / "publish_context.py"}" "{self.root}" --branch main',
+                      output)
+        self.assertEqual(self.sent(), [])
+
+    def test_later_uses_the_served_branch(self):
+        second = self.commit({f"context/{ADR}": doc("adr")})
+        self.push("develop")
+        self.server.answers["GET"] = [served(self.first, "develop")]
+        code, output = self.run_main()
+        self.assertEqual(code, 0, output)
+        body = self.body()
+        self.assertEqual((body["branch"], body["commit"], body["baseCommit"]),
+                         ("develop", second, self.first))
+        self.assertEqual(list(body["changes"]), [ADR])
+
+    def test_another_branch_than_the_served_one(self):
+        self.push("develop")
+        self.server.answers["GET"] = [served(self.first)]
+        code, output = self.run_main("--branch", "develop")
+        self.assertEqual(code, 1, output)
+        self.assertIn("gakusha project set-branch demo develop", output)
+        self.assertEqual(self.sent(), [])
+
+    def test_branch_that_is_not_on_the_remote(self):
+        code, output = self.run_main("--branch", "missing")
+        self.assertEqual(code, 2, output)
+        self.assertIn("`missing`", output)
+        self.assertIn("git push", output)
+        self.assertEqual(self.sent(), [])
+
+    def test_branch_and_remote_cannot_be_options(self):
+        for args in (["--branch=--upload-pack=x"], ["--branch=@{-1}"], ["--branch=a:b"],
+                     ["--branch", "main", "--remote=--upload-pack=x"],
+                     ["--branch", "main", "--remote", "nowhere"]):
+            with self.subTest(args):
+                code, output = self.run_main(*args)
+                self.assertEqual(code, 2, output)
+        self.assertEqual(self.sent(), [])
+
+    def test_served_branch_is_not_trusted(self):
+        self.server.answers["GET"] = [served(self.first, "--upload-pack=x")]
+        code, output = self.run_main()
+        self.assertEqual(code, 2, output)
+        self.assertIn("not a valid branch name", output)
+
+    def test_credentials_in_the_remote_are_never_shown(self):
+        secret = "sup3r" + "hidden"
+        address = f"http://someone:{secret}@127.0.0.1:1/x.git"
+        git(self.root, "remote", "set-url", "origin", address)
+        for args in (["--branch", "main"], ["--branch", "main", "--remote", address]):
+            with self.subTest(args):
+                code, output = self.run_main(*args)
+                self.assertEqual(code, 2, output)
+                self.assertNotIn(secret, output)
+                self.assertNotIn("someone", output)
+
+    def test_git_messages_cannot_drive_the_terminal(self):
+        failure = subprocess.CompletedProcess([], 128, b"", b"remote: \x1b[2Jgone\r\nfatal: no")
+        real = publication.run_git
+        def fake(root, *args):
+            return failure if args[0] in ("fetch", "ls-remote") else real(root, *args)
+        with mock.patch("publish_context.run_git", fake):
+            code, output = self.publish()
+        self.assertEqual(code, 2, output)
+        self.assertNotIn("\x1b", output)
+        self.assertNotIn("\r", output)
+        self.assertIn("remote: ?[2Jgone\nfatal: no", output)
+
+    def test_project_name_is_one_path_segment(self):
+        self.context(vocabulary=DEFAULT_VOCAB.replace("project: demo", "project: a b/c?d"))
+        self.push()
+        self.publish("--dry-run")
+        self.assertEqual(self.sent("GET")[0][1], "/projects/a%20b%2Fc%3Fd/context")
+
+    def test_published_name_must_be_the_local_one(self):
+        self.write({"context/vocabulary.yaml": DEFAULT_VOCAB.replace("demo", "other")})
+        code, output = self.publish()
+        self.assertEqual(code, 1, output)
+        self.assertIn("`other`", output)
+        self.assertIn("`demo`", output)
+        self.assertEqual(self.sent(), [])
+
+    def test_folder_that_is_not_a_project(self):
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        code, output = self.run_main(root=empty)
+        self.assertEqual(code, 2, output)
+        self.assertIn("context/vocabulary.yaml", output)
+        (empty / "context").mkdir()
+        (empty / "context" / "vocabulary.yaml").write_text(DEFAULT_VOCAB, encoding="utf-8")
+        code, output = self.run_main(root=empty)
+        self.assertEqual(code, 2, output)
+        self.assertIn("not a Git repository", output)
+        self.assertEqual(self.server.requests, [])
+
+    def test_git_dir_of_a_hook_is_ignored(self):
+        other = self.tmp / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(other / ".git"),
+                                          "GIT_WORK_TREE": str(other)}):
+            code, output = self.publish()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.body()["commit"], self.first)
+
+
+class LeftOutTests(CommandCase):
+    def test_warns_about_changes_left_out(self):
+        self.commit({f"context/{ADR}": doc("adr")})
+        self.write({f"context/{RF}": doc(title="Sin confirmar"), "context/nuevo año.md": "x",
+                    "src/code.py": "x"})
+        for args in ([], ["--dry-run"]):
+            with self.subTest(args):
+                code, output = self.publish(*args)
+                self.assertEqual(code, 0, output)
+                uncommitted, unpublished = output.split("not in the published commit")
+                self.assertIn("not committed", uncommitted)
+                self.assertIn(f"context/{RF}", uncommitted)
+                self.assertIn("context/nuevo año.md", uncommitted)
+                self.assertIn(f"context/{ADR}", unpublished)
+                self.assertNotIn("src/code.py", output)
+
+    def test_project_in_a_subfolder_with_several_commits_left_out(self):
+        app = self.root / "apps" / "web"
+        commit(self.root, {f"apps/web/{name}": text
+                           for name, text in context_files({RF: doc()}).items()})
+        self.push()
+        commit(self.root, {f"apps/web/context/{ADR}": doc("adr")})
+        commit(self.root, {"apps/web/context/adr/ADR-002.md": "x"})
+        write(app, {"context/plan.md": "x"})
+        code, output = self.run_main("--branch", "main", root=app)
+        self.assertEqual(code, 0, output)
+        for name in (ADR, "adr/ADR-002.md", "plan.md"):
+            self.assertIn(f"\n  context/{name}", output)
+        self.assertNotIn("apps/web/context", output)
+
+    def test_same_content_in_other_commits_is_not_warned_about(self):
+        git(self.root, "commit", "-q", "--amend", "-m", "squashed elsewhere")
+        output = self.publish()[1]
+        self.assertNotIn("Not included", output)
+
+
+class HistoryTests(CommandCase):
+    def rewrite(self):
+        """Publish a commit, then replace it on the remote with one that does not follow it."""
+        published = self.commit({f"context/{ADR}": doc("adr")})
+        self.push()
+        git(self.root, "reset", "-q", "--hard", self.first)
+        replacement = self.commit({"src/other.py": "x"})
+        self.push()
+        self.server.answers["GET"] = [served(published)]
+        return replacement
+
+    def test_older_commit_is_refused_before_sending(self):
+        self.rewrite()
+        code, output = self.run_main()
+        self.assertEqual(code, 1, output)
+        self.assertIn("--accept-rewrite", output)
+        self.assertEqual(self.sent(), [])
+        self.assert_nothing_left()
+
+    def test_a_commit_git_does_not_know_is_refused(self):
+        self.server.answers["GET"] = [served("1" * 40)]
+        code, output = self.run_main()
+        self.assertEqual(code, 1, output)
+        self.assertIn("--accept-rewrite", output)
+
+    def test_accept_rewrite_is_sent(self):
+        # The remote-tracking branch still holds the old commit: the fetch must move it back.
+        replacement = self.rewrite()
+        git(self.root, "update-ref", "refs/remotes/origin/main",
+            self.server.answers["GET"][0][1]["commit"])
+        code, output = self.run_main("--accept-rewrite")
+        self.assertEqual(code, 0, output)
+        self.assertIs(self.body()["acceptRewrite"], True)
+        self.assertEqual(self.body()["commit"], replacement)
+
+    def test_shallow_clone_is_not_told_to_accept_a_rewrite(self):
+        self.commit({f"context/{ADR}": doc("adr")})
+        self.push()
+        clone = self.tmp / "clone"
+        git(self.tmp, "clone", "-q", "--depth", "1", self.remote.as_uri(), str(clone))
+        self.server.answers["GET"] = [served(self.first)]
+        code, output = self.run_main(root=clone)
+        self.assertEqual(code, 1, output)
+        self.assertIn("git fetch --unshallow", output)
+        self.assertNotIn("--accept-rewrite", output)
+
+    def test_base_mismatch_starts_again(self):
+        self.server.answers = {"GET": [not_published(), served(self.first)],
+                               "PUT": [refusal(409, "base-mismatch"), created()]}
+        code, output = self.publish()
+        self.assertEqual(code, 0, output)
+        self.assertEqual([r[0] for r in self.server.requests], ["GET", "PUT", "GET", "PUT"])
+        self.assertEqual(self.body()["baseCommit"], self.first)
+
+    def test_base_mismatch_stops_after_three_attempts(self):
+        self.server.answers["PUT"] = [refusal(409, "base-mismatch")]
+        code, output = self.publish()
+        self.assertEqual(code, 1, output)
+        self.assertEqual(len(self.sent()), 3)
+        self.assertIn("again", output)
+
+
+class AnswerCase(CommandCase):
+    """For what is said about an answer, a ready body saves building one each time."""
+
+    def setUp(self):
+        super().setUp()
+        body = {"commit": self.first, "branch": "main", "vocabulary": DEFAULT_VOCAB,
+                "documents": [], "changes": {}}
+        patch = mock.patch("publish_context.build", return_value=body)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+
+class LocalRefusalTests(CommandCase):
+    def test_local_findings_are_shown_by_document(self):
+        self.context({RF: doc(drop=("title",)), ADR: doc("adr", drop=("title",))})
+        self.push()
+        code, output = self.publish()
+        self.assertEqual(code, 1, output)
+        lines = output.splitlines()
+        for name in (ADR, RF):
+            self.assertIn("title", lines[lines.index(name) + 1])
+        self.assertEqual(self.sent(), [])
+        self.assert_nothing_left()
+
+
+
+class RefusalTests(AnswerCase):
+    def test_server_findings_are_shown_by_document(self):
+        findings = [{"path": RF, "code": "one", "message": "First."},
+                    {"path": ADR, "code": "two", "message": "Second."},
+                    {"path": RF, "code": "three", "message": "Third\x1b[31m\nline."}]
+        self.server.answers["PUT"] = [refusal(422, "invalid", findings=findings)]
+        code, output = self.publish()
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"{ADR}\n  two: Second.\n{RF}\n  one: First.\n  three: Third?[31m?line.",
+                      output)
+
+    def test_other_rejections_are_explained(self):
+        cases = {
+            "token": ((401, b""), "GAKUSHA_PUBLISH_TOKEN"),
+            "permission": ((403, b""), "cannot publish"),
+            "project": (not_published("project-not-found"), "has no project `demo`"),
+            "branch": (refusal(409, "branch-mismatch"), "set-branch demo main"),
+            "superseded": (refusal(409, "commit-superseded"), "newer commit"),
+            "prefix": (refusal(409, "prefix-unavailable"), "prefix"),
+            "reindex": (refusal(409, "reindex-required"), "index"),
+            "large": (refusal(413, "too-large"), "10 MB"),
+            "large, no JSON": ((413, b"<html>"), "10 MB"),
+            "malformed": (refusal(400, "malformed"), "version"),
+            "embeddings": (refusal(503, "embeddings-unavailable", reason="timeout"), "(timeout)"),
+            "database": (refusal(503, "database-unavailable"), "database"),
+            "new code": (refusal(409, "something-new"), "something-new"),
+            "crash": ((500, b"oops"), "HTTP 500"),
+        }
+        for name, (answer, expected) in cases.items():
+            with self.subTest(name):
+                self.server.answers["PUT"] = [answer]
+                code, output = self.publish()
+                self.assertEqual(code, 1, output)
+                self.assertIn(expected, output)
+                if isinstance(answer[1], dict) and answer[1]["message"] == "Said by the server.":
+                    self.assertIn("Said by the server.", output)
+
+    def test_rejections_of_the_first_request(self):
+        for answer, expected in (((401, b""), "GAKUSHA_PUBLISH_TOKEN"),
+                                 (not_published("project-not-found"), "has no project"),
+                                 (refusal(503, "database-unavailable"), "database")):
+            with self.subTest(expected):
+                self.server.answers["GET"] = [answer]
+                code, output = self.publish()
+                self.assertEqual(code, 1, output)
+                self.assertIn(expected, output)
+        self.assertEqual(self.sent(), [])
+
+    def test_answers_that_are_not_from_gakusha(self):
+        for method, answer in (("GET", (200, b"<html>")), ("GET", (404, b"Not found")),
+                               ("GET", (200, [1])), ("GET", (200, {"commit": "x"})),
+                               ("PUT", (201, b"OK")), ("PUT", (201, {}))):
+            with self.subTest(method=method, answer=answer):
+                self.server.answers = {"GET": [not_published()], "PUT": [created()]}
+                self.server.answers[method] = [answer]
+                code, output = self.publish()
+                self.assertEqual(code, 2, output)
+                self.assertEqual(len(output.strip().splitlines()), 1, output)
+                self.assertIn(self.server.url, output)
+
+    def test_redirect_is_not_followed(self):
+        other = start_server(self)
+        self.server.location = f"{other.url}/projects/demo/context"
+        for method in ("GET", "PUT"):
+            for status in (302, 307):
+                with self.subTest(method=method, status=status):
+                    self.server.answers = {"GET": [not_published()], "PUT": [created()]}
+                    self.server.answers[method] = [(status, b"")]
+                    code, output = self.publish()
+                    self.assertEqual(code, 1, output)
+                    self.assertIn("redirect", output)
+        self.assertEqual(other.requests, [])
+
+
+class ConnectionTests(CommandCase):
+    def test_server_down_is_one_line(self):
+        self.server.shutdown()
+        self.server.server_close()
+        code, output = self.publish()
+        self.assertEqual(code, 2, output)
+        self.assertEqual(len(output.strip().splitlines()), 1, output)
+        self.assertIn(self.server.url, output)
+
+    def test_connection_lost_during_the_publication(self):
+        self.server.answers["PUT"] = [("drop", None)]
+        code, output = self.publish()
+        self.assertEqual(code, 2, output)
+        self.assertIn("may have been published", output)
+        self.assertIn("safe", output)
+
+    def test_time_limits(self):
+        self.assertEqual((gakusha_client.GET_SECONDS, gakusha_client.PUT_SECONDS), (30, 600))
+        self.server.answers["PUT"] = [("hang", None)]
+        with mock.patch.object(gakusha_client, "PUT_SECONDS", 0.2):
+            code, output = self.publish()
+        self.assertEqual(code, 2, output)
+        self.assertIn("may have been published", output)
+        self.server.answers["GET"] = [("hang", None)]
+        with mock.patch.object(gakusha_client, "GET_SECONDS", 0.2):
+            code, output = self.publish()
+        self.assertEqual(code, 2, output)
+        self.assertNotIn("may have been published", output)
+
+    def test_proxy_variables_are_ignored_for_a_local_address(self):
+        proxy = start_server(self)
+        for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "all_proxy"):
+            os.environ[name] = proxy.url
+        code, output = self.publish()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(proxy.requests, [])
+
+    def test_proxy_variables_are_respected_elsewhere(self):
+        os.environ["https_proxy"] = "http://127.0.0.1:1"
+        def proxies(url):
+            return [h.proxies for h in gakusha_client.opener(url).handlers
+                    if isinstance(h, urllib.request.ProxyHandler)]
+        self.assertEqual(proxies("https://gakusha.example.test")[0]["https"], "http://127.0.0.1:1")
+        for url in ("https://localhost:8443", "http://127.0.0.1:8080"):
+            self.assertEqual(proxies(url), [])
+
+    def test_path_prefix_and_final_slash(self):
+        os.environ["GAKUSHA_URL"] = f"{self.server.url}/gakusha/"
+        self.publish()
+        self.assertEqual(self.sent()[0][1], "/gakusha/projects/demo/context")
+
+    def test_default_address(self):
+        del os.environ["GAKUSHA_URL"]
+        failure = gakusha_client.Unreachable("refused")
+        # Nothing may be sent: a real Gakusha could be listening there.
+        with mock.patch.object(gakusha_client.Client, "_send", side_effect=failure):
+            output = self.publish()[1]
+        self.assertIn("http://127.0.0.1:8080", output)
+
+    def test_addresses_that_are_accepted(self):
+        for url in ("http://127.0.0.1:8080", "http://localhost", "http://LOCALHOST:1/x/",
+                    "https://gakusha.example.test/team"):
+            with self.subTest(url):
+                self.assertEqual(gakusha_client.check_url(url), url.rstrip("/"))
+
+    def test_plain_http_to_another_host_is_refused(self):
+        secret = "sup3r" + "hidden"
+        urls = ("http://gakusha.example.test", "http://localhost.example.com",
+                "http://127.0.0.1@example.com", "http://127.0.0.1.example.com",
+                "http://localhost.", "http://[::1]:8080", "http://127.0.0.2",
+                "http://example.com\\@127.0.0.1", f"https://someone:{secret}@example.test",
+                "https://example.test/?a=1", "https://example.test/?", "https://example.test/#a",
+                "ftp://127.0.0.1", "127.0.0.1:8080", "http://127.0.0.1:port", "https://",
+                "http://127.0.0.1/a b")
+        with mock.patch.object(gakusha_client.Client, "_send") as send:
+            for url in urls:
+                with self.subTest(url):
+                    os.environ["GAKUSHA_URL"] = url
+                    code, output = self.publish()
+                    self.assertEqual(code, 2, output)
+                    self.assertIn("GAKUSHA_URL", output)
+                    self.assertNotIn(secret, output)
+        send.assert_not_called()
+
+
+class TokenTests(AnswerCase):
+    def test_token_is_never_printed(self):
+        os.environ["GAKUSHA_PUBLISH_TOKEN"] = f"  {PLAIN_TOKEN}\n"
+        echo = refusal(422, "invalid", f"Bad {PLAIN_TOKEN}",
+                       findings=[{"path": PLAIN_TOKEN, "code": "c", "message": PLAIN_TOKEN}])
+        for answer in (echo, refusal(409, PLAIN_TOKEN), created(), (500, PLAIN_TOKEN.encode())):
+            with self.subTest(answer[0]):
+                self.server.answers["PUT"] = [answer]
+                self.assertNotIn(PLAIN_TOKEN, self.publish()[1])
+        self.assertEqual(self.sent()[0][2]["Authorization"], f"Bearer {PLAIN_TOKEN}")
+
+    def test_token_is_not_given_to_git_as_an_argument(self):
+        with mock.patch("subprocess.run", wraps=subprocess.run) as run:
+            self.assertEqual(self.publish()[0], 0)
+        self.assertNotIn(TOKEN, str([call.args for call in run.call_args_list]))
+
+    def test_missing_or_unusable_token(self):
+        for value in (None, "", "   ", "abc\ndef-secret", "abc def-secret", "clave-ñ-secret",
+                      "abc\x7fsecret"):
+            with self.subTest(value=value):
+                os.environ.pop("GAKUSHA_PUBLISH_TOKEN", None)
+                if value is not None:
+                    os.environ["GAKUSHA_PUBLISH_TOKEN"] = value
+                code, output = self.publish()
+                self.assertEqual(code, 2, output)
+                self.assertIn("GAKUSHA_PUBLISH_TOKEN", output)
+                self.assertNotIn("secret", output)
+        self.assertEqual(self.server.requests, [])
+
+
+class DryRunTests(CommandCase):
+    def test_dry_run_sends_nothing(self):
+        second = self.commit({f"context/{ADR}": doc("adr")})
+        self.push()
+        code, output = self.publish("--dry-run")
+        self.assertEqual(code, 0, output)
+        for text in ("nothing was sent", "branch main", second[:7], f"  {ADR}", f"  {RF}",
+                     "Authors: t"):
+            self.assertIn(text, output)
+        self.assertNotIn("example.test", output)
+        self.assertEqual([r[0] for r in self.server.requests], ["GET"])
+        self.assert_nothing_left()
+
+    def test_interrupt_removes_the_temporary_copy(self):
+        with mock.patch("publication.load_context", side_effect=KeyboardInterrupt):
+            code, output = self.publish()
+        self.assertEqual(code, 130, output)
+        self.assertEqual(len(output.strip().splitlines()), 1, output)
+        self.assertEqual(self.sent(), [])
+        self.assert_nothing_left()
+
+    def test_interrupt_during_the_publication(self):
+        with mock.patch.object(gakusha_client.Client, "publish", side_effect=KeyboardInterrupt):
+            code, output = self.publish()
+        self.assertEqual(code, 130, output)
+        self.assertIn("again is safe", output)
+
+    def test_runs_as_a_script(self):
+        command = [sys.executable, str(SCRIPTS / "publish_context.py"), str(self.root),
+                   "--branch", "main", "--dry-run"]
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stderr, "")
+
+
+class DocumentationTests(unittest.TestCase):
+    def test_readme_documents_the_command(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for text in ("publish_context.py", "GAKUSHA_PUBLISH_TOKEN", "GAKUSHA_URL", "--branch",
+                     "--dry-run", "--accept-rewrite"):
+            with self.subTest(text):
+                self.assertIn(text, readme)
+
+    def test_skills_leave_publishing_to_a_person(self):
+        for path in ("skills/alpha/SKILL.md", "skills/delta/references/closing.md"):
+            with self.subTest(path):
+                text = " ".join((ROOT / path).read_text(encoding="utf-8").split())
+                self.assertIn("publish_context.py", text)
+                self.assertIn("never run it yourself", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
