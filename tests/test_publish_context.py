@@ -17,7 +17,8 @@ from support import DEFAULT_VOCAB, SCRIPTS, doc, git
 
 import gakusha_client
 import publication
-from publish_context import main
+from gakusha_client import Answer
+from publish_context import _refused, main
 
 RF = "functional-requirement/RF-001.md"
 ADR = "adr/ADR-001.md"
@@ -214,10 +215,6 @@ class PublishTests(CommandCase):
         self.assertEqual((self.body()["branch"], self.body()["baseCommit"]), ("main", None))
         self.assertIs(self.body()["acceptRewrite"], False)
 
-    def test_counts_may_come_as_lists(self):
-        self.server.answers["PUT"] = [created(added=["A", "B"], changed=[], retired=["C"])]
-        self.assertIn("2 added, 0 changed, 1 removed", self.publish()[1])
-
     def test_unchanged_is_said(self):
         self.server.answers = {"GET": [served(self.first)], "PUT": [created(200, 0)]}
         code, output = self.run_main()
@@ -295,6 +292,59 @@ class PublishTests(CommandCase):
         self.assertNotIn("\r", output)
         self.assertIn("remote: ?[2Jgone\nfatal: no", output)
 
+    def test_remote_name_in_the_branch(self):
+        for answers in ([not_published()], [served(self.first)]):
+            with self.subTest(answers[0][0]):
+                self.server.answers["GET"] = answers
+                code, output = self.run_main("--branch", "origin/main")
+                self.assertEqual(code, 2, output)
+                self.assertIn("--branch main", output)
+                self.assertNotIn("set-branch", output)
+        self.assertEqual(self.sent(), [])
+
+    def test_a_branch_really_named_like_that_is_used(self):
+        self.push("origin/main")
+        code, output = self.run_main("--branch", "origin/main")
+        self.assertEqual(code, 0, output)
+
+    def test_git_says_why_it_cannot_use_the_repository(self):
+        failure = subprocess.CompletedProcess([], 128, b"", b"fatal: detected dubious ownership")
+        with mock.patch("publish_context.run_git", return_value=failure):
+            code, output = self.publish()
+        self.assertEqual(code, 2, output)
+        self.assertIn("not a Git repository", output)
+        self.assertIn("dubious ownership", output)
+
+    def test_git_does_not_receive_the_token(self):
+        with mock.patch("subprocess.run", wraps=subprocess.run) as run:
+            self.assertEqual(self.publish()[0], 0)
+        environments = [call.kwargs.get("env") for call in run.call_args_list]
+        self.assertTrue(environments)
+        for environment in environments:
+            self.assertIsNotNone(environment)
+            self.assertNotIn("GAKUSHA_PUBLISH_TOKEN", environment)
+
+    def test_bad_arguments_do_not_echo_a_token(self):
+        os.environ["GAKUSHA_PUBLISH_TOKEN"] = PLAIN_TOKEN
+        for args in (["--token", TOKEN], [f"--token={PLAIN_TOKEN}"], [PLAIN_TOKEN]):
+            with self.subTest(args[0][:7]):
+                output = io.StringIO()
+                with contextlib.redirect_stderr(output), self.assertRaises(SystemExit) as raised:
+                    main([str(self.root), *args])
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn("unrecognized arguments", output.getvalue())
+                self.assertNotIn(TOKEN, output.getvalue())
+                self.assertNotIn(PLAIN_TOKEN, output.getvalue())
+
+    def test_vocabulary_with_a_project_that_is_not_a_name(self):
+        for value in ("[a, b]", "{a: b}"):
+            with self.subTest(value):
+                self.write({"context/vocabulary.yaml":
+                            DEFAULT_VOCAB.replace("project: demo", f"project: {value}")})
+                code, output = self.publish()
+                self.assertEqual(code, 2, output)
+                self.assertIn("project name", output)
+
     def test_project_name_is_one_path_segment(self):
         self.context(vocabulary=DEFAULT_VOCAB.replace("project: demo", "project: a b/c?d"))
         self.push()
@@ -334,6 +384,43 @@ class PublishTests(CommandCase):
 
 
 class LeftOutTests(CommandCase):
+    def broken_on_the_remote(self):
+        self.context({RF: doc(drop=("title",))})
+        self.push()
+
+    def assert_refused_with_warning(self, reason, *names):
+        code, output = self.publish()
+        self.assertEqual(code, 1, output)
+        self.assertIn(reason, output)
+        self.assertIn("Not included", output)
+        for name in names:
+            self.assertIn(f"\n  {name}", output)
+        self.assertEqual(self.sent(), [])
+
+    def test_an_uncommitted_fix_is_named_when_the_check_fails(self):
+        self.broken_on_the_remote()
+        self.write({f"context/{RF}": doc()})
+        self.assert_refused_with_warning("1 error", f"context/{RF}")
+
+    def test_a_fix_not_pushed_is_named_when_the_check_fails(self):
+        self.broken_on_the_remote()
+        self.context()
+        self.assert_refused_with_warning("1 error", f"context/{RF}")
+
+    def test_a_context_never_committed_is_named(self):
+        git(self.root, "rm", "-q", "-r", "--cached", "context")
+        git(self.root, "commit", "-q", "-m", "without")
+        self.push()
+        self.assert_refused_with_warning("no context/ folder", f"context/{RF}",
+                                         "context/vocabulary.yaml")
+
+    def test_only_what_would_be_published_is_named(self):
+        unpublished = ("plan.md", "index.md", "fronts.md", "notes.txt", "superpowers/design.md")
+        self.commit({f"context/{name}": "x" for name in unpublished[:2]})
+        self.write({f"context/{name}": "y" for name in unpublished})
+        output = self.publish()[1]
+        self.assertNotIn("Not included", output)
+
     def test_warns_about_changes_left_out(self):
         self.commit({f"context/{ADR}": doc("adr")})
         self.write({f"context/{RF}": doc(title="Sin confirmar"), "context/nuevo año.md": "x",
@@ -359,8 +446,9 @@ class LeftOutTests(CommandCase):
         write(app, {"context/plan.md": "x"})
         code, output = self.run_main("--branch", "main", root=app)
         self.assertEqual(code, 0, output)
-        for name in (ADR, "adr/ADR-002.md", "plan.md"):
+        for name in (ADR, "adr/ADR-002.md"):
             self.assertIn(f"\n  context/{name}", output)
+        self.assertNotIn("plan.md", output)
         self.assertNotIn("apps/web/context", output)
 
     def test_same_content_in_other_commits_is_not_warned_about(self):
@@ -404,16 +492,59 @@ class HistoryTests(CommandCase):
         self.assertIs(self.body()["acceptRewrite"], True)
         self.assertEqual(self.body()["commit"], replacement)
 
-    def test_shallow_clone_is_not_told_to_accept_a_rewrite(self):
-        self.commit({f"context/{ADR}": doc("adr")})
-        self.push()
-        clone = self.tmp / "clone"
-        git(self.tmp, "clone", "-q", "--depth", "1", self.remote.as_uri(), str(clone))
-        self.server.answers["GET"] = [served(self.first)]
-        code, output = self.run_main(root=clone)
+    def shallow_clone(self, depth=1):
+        clone = self.tmp / "clone"  # From a file:// address, or Git ignores the depth.
+        git(self.tmp, "clone", "-q", "--depth", str(depth), self.remote.as_uri(), str(clone))
+        return clone
+
+    def assert_needs_history(self, clone, *args):
+        code, output = self.run_main(*args, root=clone)
         self.assertEqual(code, 1, output)
         self.assertIn("git fetch --unshallow", output)
         self.assertNotIn("--accept-rewrite", output)
+        self.assertEqual(self.sent(), [])
+
+    def test_shallow_clone_cannot_publish_the_first_time(self):
+        self.commit({f"context/{ADR}": doc("adr")})
+        self.push()
+        clone = self.shallow_clone()
+        for args in (["--branch", "main"], ["--branch", "main", "--accept-rewrite"],
+                     ["--branch", "main", "--dry-run"]):
+            with self.subTest(args):
+                self.assert_needs_history(clone, *args)
+
+    def test_shallow_clone_without_the_published_commit(self):
+        self.commit({f"context/{ADR}": doc("adr")})
+        self.push()
+        clone = self.shallow_clone()
+        self.server.answers["GET"] = [served(self.first)]
+        self.assert_needs_history(clone)
+        self.assert_needs_history(clone, "--accept-rewrite")
+
+    def test_shallow_clone_with_the_published_commit_is_enough(self):
+        clone = self.shallow_clone()
+        second = self.commit({f"context/{ADR}": doc("adr")})
+        self.push()
+        self.server.answers["GET"] = [served(self.first)]
+        code, output = self.run_main(root=clone)
+        self.assertEqual(code, 0, output)
+        changes = self.body()["changes"]
+        self.assertEqual(list(changes), [ADR])
+        self.assertEqual([c["commit"] for c in changes[ADR]], [second])
+
+    def test_shallow_clone_cut_inside_a_merged_branch(self):
+        git(self.root, "switch", "-q", "-c", "side")
+        self.commit({f"context/{ADR}": doc("adr")})
+        self.commit({"src/side.py": "x"})
+        git(self.root, "switch", "-q", "main")
+        published = self.commit({"src/main.py": "x"})
+        git(self.root, "merge", "-q", "--no-ff", "side", "-m", "merge")
+        self.push()
+        # The published commit is here, but the side branch is cut: its tip would pass for the
+        # author of every document.
+        clone = self.shallow_clone(depth=2)
+        self.server.answers["GET"] = [served(published)]
+        self.assert_needs_history(clone)
 
     def test_base_mismatch_starts_again(self):
         self.server.answers = {"GET": [not_published(), served(self.first)],
@@ -468,31 +599,51 @@ class RefusalTests(AnswerCase):
         self.assertIn(f"{ADR}\n  two: Second.\n{RF}\n  one: First.\n  three: Third?[31m?line.",
                       output)
 
+    def explain(self, answer):
+        status, data = answer
+        stop = _refused(Answer(status, data if isinstance(data, dict) else None), "demo", "main",
+                        "http://gakusha")
+        self.assertEqual(stop.code, 1)
+        return str(stop)
+
     def test_other_rejections_are_explained(self):
         cases = {
-            "token": ((401, b""), "GAKUSHA_PUBLISH_TOKEN"),
-            "permission": ((403, b""), "cannot publish"),
+            "token": ((401, None), "GAKUSHA_PUBLISH_TOKEN"),
+            "permission": ((403, None), "cannot publish"),
             "project": (not_published("project-not-found"), "has no project `demo`"),
             "branch": (refusal(409, "branch-mismatch"), "set-branch demo main"),
-            "superseded": (refusal(409, "commit-superseded"), "newer commit"),
-            "prefix": (refusal(409, "prefix-unavailable"), "prefix"),
+            "superseded": (refusal(409, "commit-superseded"), "--accept-rewrite"),
+            "prefix": (refusal(409, "prefix-unavailable"), "Ask whoever runs Gakusha"),
             "reindex": (refusal(409, "reindex-required"), "index"),
-            "large": (refusal(413, "too-large"), "10 MB"),
-            "large, no JSON": ((413, b"<html>"), "10 MB"),
+            "large": (refusal(413, "too-large"), "too large"),
+            "large, no JSON": ((413, None), "too large"),
             "malformed": (refusal(400, "malformed"), "version"),
             "embeddings": (refusal(503, "embeddings-unavailable", reason="timeout"), "(timeout)"),
             "database": (refusal(503, "database-unavailable"), "database"),
             "new code": (refusal(409, "something-new"), "something-new"),
-            "crash": ((500, b"oops"), "HTTP 500"),
+            "crash": ((500, None), "HTTP 500"),
         }
         for name, (answer, expected) in cases.items():
             with self.subTest(name):
-                self.server.answers["PUT"] = [answer]
-                code, output = self.publish()
-                self.assertEqual(code, 1, output)
-                self.assertIn(expected, output)
-                if isinstance(answer[1], dict) and answer[1]["message"] == "Said by the server.":
-                    self.assertIn("Said by the server.", output)
+                message = self.explain(answer)
+                self.assertIn(expected, message)
+                if answer[1]:
+                    self.assertIn("Gakusha says: " + answer[1]["message"], message)
+
+    def test_no_advice_that_cannot_work(self):
+        superseded = self.explain(refusal(409, "commit-superseded"))
+        self.assertIn("will not help", superseded)
+        # The server's own message says what to do; "later" is wrong without credit.
+        self.assertNotIn("later", self.explain(refusal(503, "embeddings-unavailable")))
+        # The server also answers this for too many documents: its message says which.
+        self.assertNotIn("10 MB", self.explain(refusal(413, "too-large")))
+
+    def test_a_rejection_reaches_the_user(self):
+        self.server.answers["PUT"] = [refusal(409, "reindex-required")]
+        code, output = self.publish()
+        self.assertEqual(code, 1, output)
+        self.assertIn("index", output)
+        self.assertIn("Said by the server.", output)
 
     def test_rejections_of_the_first_request(self):
         for answer, expected in (((401, b""), "GAKUSHA_PUBLISH_TOKEN"),
@@ -529,6 +680,29 @@ class RefusalTests(AnswerCase):
                     self.assertEqual(code, 1, output)
                     self.assertIn("redirect", output)
         self.assertEqual(other.requests, [])
+
+
+class SizeTests(AnswerCase):
+    def test_a_publication_over_the_limit_is_not_sent(self):
+        body = {"commit": self.first, "branch": "main", "vocabulary": DEFAULT_VOCAB,
+                "documents": [{"path": RF, "content": "x" * gakusha_client.LIMIT}], "changes": {}}
+        with mock.patch("publish_context.build", return_value=body):
+            code, output = self.publish()
+        self.assertEqual(code, 1, output)
+        self.assertIn("10.1 MB", output)
+        self.assertIn("accepts 10 MB", output)
+        self.assertNotIn("may have been published", output)
+        self.assertEqual(self.sent(), [])
+
+    def test_the_limit_is_counted_in_bytes(self):
+        self.assertEqual(gakusha_client.LIMIT, 10 * 1024 * 1024)
+        client = gakusha_client.Client("http://127.0.0.1:1", TOKEN)
+        room = gakusha_client.LIMIT - len('{"a": ""}')
+        with mock.patch.object(gakusha_client.Client, "_send") as send:
+            client.publish("demo", {"a": "x" * room})
+            with self.assertRaises(gakusha_client.TooLarge):
+                client.publish("demo", {"a": "x" * (room - 1) + "ñ"})
+        self.assertEqual(send.call_count, 1)
 
 
 class ConnectionTests(CommandCase):
@@ -604,7 +778,8 @@ class ConnectionTests(CommandCase):
                 "http://example.com\\@127.0.0.1", f"https://someone:{secret}@example.test",
                 "https://example.test/?a=1", "https://example.test/?", "https://example.test/#a",
                 "ftp://127.0.0.1", "127.0.0.1:8080", "http://127.0.0.1:port", "https://",
-                "http://127.0.0.1/a b")
+                "http://127.0.0.1/a b", "https://a..example.test", "https://.example.test",
+                f"https://{'a' * 64}.example.test")
         with mock.patch.object(gakusha_client.Client, "_send") as send:
             for url in urls:
                 with self.subTest(url):
@@ -673,6 +848,19 @@ class DryRunTests(CommandCase):
         self.assertEqual(code, 130, output)
         self.assertIn("again is safe", output)
 
+    def test_a_closed_output_after_publishing_is_not_a_failure(self):
+        with mock.patch("publish_context.Console.say", side_effect=BrokenPipeError):
+            code, output = self.publish()
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("Nothing was published", output)
+
+    def test_a_failure_after_sending_does_not_deny_the_publication(self):
+        with mock.patch.object(gakusha_client.Client, "publish", side_effect=OSError("odd")):
+            code, output = self.publish()
+        self.assertEqual(code, 1, output)
+        self.assertNotIn("Nothing was published", output)
+        self.assertIn("may have been published", output)
+
     def test_runs_as_a_script(self):
         command = [sys.executable, str(SCRIPTS / "publish_context.py"), str(self.root),
                    "--branch", "main", "--dry-run"]
@@ -682,6 +870,13 @@ class DryRunTests(CommandCase):
 
 
 class DocumentationTests(unittest.TestCase):
+    def test_the_token_prompt_is_pasted_alone(self):
+        blocks = (ROOT / "README.md").read_text(encoding="utf-8").split("```")[1::2]
+        prompts = [b for b in blocks if "Read-Host" in b or "read -rs" in b]
+        self.assertEqual(len(prompts), 2)
+        for block in prompts:
+            self.assertEqual(len(block.strip().splitlines()), 2, block)  # The language and it.
+
     def test_readme_documents_the_command(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         for text in ("publish_context.py", "GAKUSHA_PUBLISH_TOKEN", "GAKUSHA_URL", "--branch",

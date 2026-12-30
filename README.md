@@ -170,8 +170,9 @@ python skills/alpha/scripts/publish_context.py path/to/project --branch main
 
 It publishes the `context/` that is pushed to the reference branch of the project: the commit on the
 remote, never your folder. It first runs the checker on that commit, and any error stops the whole
-publication. It warns you about the changes in `context/` that are left out because they are not
-committed, or not in the published commit. It changes no file and no local branch of your project.
+publication. It warns you about the documents and vocabulary that are left out
+because they are not committed, or not in the published commit. A shallow clone may need
+`git fetch --unshallow` first, so that the authors are right. It changes no file and no local branch of your project.
 
 It needs a Gakusha server and a token with permission to publish:
 
@@ -184,12 +185,20 @@ To set the token without leaving it in the history of your shell, paste it when 
 
 ```powershell
 $env:GAKUSHA_PUBLISH_TOKEN = [Net.NetworkCredential]::new("", (Read-Host "Token" -AsSecureString)).Password
-$env:GAKUSHA_URL = "https://gakusha.example.com"   # Only if it is not on this machine.
 ```
 
 ```bash
 read -rs GAKUSHA_PUBLISH_TOKEN && export GAKUSHA_PUBLISH_TOKEN
-export GAKUSHA_URL=https://gakusha.example.com   # Only if it is not on this machine.
+```
+
+If Gakusha is not on this machine, set its address too, after the token:
+
+```powershell
+$env:GAKUSHA_URL = "https://gakusha.example.com"
+```
+
+```bash
+export GAKUSHA_URL=https://gakusha.example.com
 ```
 
 | Option | Use |

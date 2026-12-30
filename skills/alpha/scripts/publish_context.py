@@ -6,6 +6,8 @@ Exit code: 0 published, unchanged or dry run; 1 refused; 2 usage, configuration 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import math
 import os
 import re
 import sys
@@ -17,8 +19,9 @@ import yaml
 
 from context_model import Finding, load_context
 from context_rules import redact
-from gakusha_client import Answer, Client, Unreachable, check_token, check_url
-from publication import (PublicationError, build, git_line, git_output, has_commit,
+from gakusha_client import (LIMIT, Answer, Client, TooLarge, Unreachable, check_token,
+                            check_url)
+from publication import (PublicationError, build, git_line, git_output, has_commit, is_document,
                          project_prefix, run_git)
 
 DEFAULT_URL = "http://127.0.0.1:8080"
@@ -47,6 +50,7 @@ class Console:
 
     def __init__(self) -> None:
         self.token = ""
+        self.sent = False  # Whether Gakusha may hold what this run sent.
 
     def clean(self, text: str) -> str:
         if self.token:
@@ -79,15 +83,17 @@ def _errors(findings: list[Finding]) -> list[tuple[str, str]]:
 
 def _project_name(root: Path) -> str:
     name = load_context(root / "context").vocabulary.project
-    if not name or name in (".", ".."):
+    if not isinstance(name, str) or name in ("", ".", ".."):
         raise Stop(2, f"Cannot read the project name from context/vocabulary.yaml in {root}. Give "
                       "the folder of the project, the one that holds context/.")
     return name
 
 
 def _check_repository(root: Path, remote: str) -> None:
-    if run_git(root, "rev-parse", "--git-dir").returncode:
-        raise Stop(2, f"{root} is not a Git repository.")
+    found = run_git(root, "rev-parse", "--git-dir")
+    if found.returncode:
+        reason = found.stderr.decode("utf-8", errors="replace").strip()
+        raise Stop(2, f"{root} is not a Git repository that can be read. Git says: {reason}")
     remotes = git_line(root, "remote").splitlines()
     if remote.startswith("-") or remote not in remotes:
         raise Stop(2, f"This repository has no remote `{_one_line(remote)}`. Its remotes: "
@@ -100,6 +106,16 @@ def _check_branch(root: Path, branch: str) -> None:
     if (branch.startswith("-") or checked.returncode
             or checked.stdout.decode("utf-8", errors="replace").strip() != branch):
         raise Stop(2, f"`{_one_line(branch)}` is not a valid branch name.")
+
+
+def _check_remote_prefix(root: Path, remote: str, branch: str) -> None:
+    """Catch `origin/main` written for `main`, unless a branch is really called that."""
+    if not branch.startswith(f"{remote}/"):
+        return
+    listed = run_git(root, "ls-remote", "--exit-code", remote, f"refs/heads/{branch}")
+    if listed.returncode == 2:
+        raise Stop(2, f"The remote `{remote}` has no branch `{branch}`. Write its name without "
+                      f"the remote: --branch {branch.removeprefix(f'{remote}/')}")
 
 
 def _fetch(root: Path, remote: str, branch: str) -> str:
@@ -137,16 +153,38 @@ def _check_history(root: Path, published: str, commit: str, branch: str) -> None
                           "back. If that is intended, run again with --accept-rewrite.")
 
 
+def _check_depth(root: Path, published: str | None, commit: str) -> None:
+    """Refuse when a shallow clone would give wrong authors.
+
+    Git sees the commits where the clone was cut as the ones that created every file.
+    """
+    if git_line(root, "rev-parse", "--is-shallow-repository") != "true":
+        return
+    if published and has_commit(root, published):
+        cuts = (root / git_line(root, "rev-parse", "--git-path", "shallow")).read_text("ascii")
+        # A merged branch can be cut although the published commit is here.
+        read = git_line(root, "rev-list", f"{published}..{commit}")
+        if not set(cuts.split()) & set(read.split()):
+            return
+    raise Stop(1, "This clone does not hold enough history to say who wrote each document. Run "
+                  "git fetch --unshallow and try again.")
+
+
 def _names(output: bytes) -> list[str]:
     return [name for name in output.decode("utf-8", errors="replace").split("\0") if name]
 
 
 def _left_out(root: Path, commit: str) -> tuple[list[str], list[str]]:
-    """The files of context/ not committed, and those committed only outside `commit`."""
+    """What would be published and is not committed, or is committed only outside `commit`."""
+    def published(name: str) -> bool:
+        rel = name.removeprefix("context/")
+        return rel == "vocabulary.yaml" or is_document(rel)
+
     prefix = project_prefix(root)
     status = git_output(root, "--no-optional-locks", "status", "--porcelain", "-z", "-uall",
                         "--no-renames", "--", "context")
     uncommitted = [entry[3:].removeprefix(prefix) for entry in _names(status)]
+    uncommitted = [name for name in uncommitted if published(name)]
     if not has_commit(root, "HEAD"):
         return uncommitted, []
     changed = git_output(root, "log", "-z", "--name-only", "--no-renames", "--no-relative",
@@ -155,7 +193,8 @@ def _left_out(root: Path, commit: str) -> tuple[list[str], list[str]]:
     different = git_output(root, "diff", "-z", "--name-only", "--no-renames", "--no-relative",
                            "--no-ext-diff", commit, "HEAD", "--", "context")
     unpublished = set(_names(changed)) & set(_names(different))
-    return uncommitted, sorted(name.removeprefix(prefix) for name in unpublished)
+    unpublished = {name.removeprefix(prefix) for name in unpublished}
+    return uncommitted, sorted(filter(published, unpublished))
 
 
 def _warn_left_out(console: Console, root: Path, commit: str, branch: str) -> None:
@@ -183,18 +222,19 @@ def _refused(answer: Answer, project: str, branch: str, url: str) -> Stop:
         "branch-mismatch": f"Gakusha publishes another branch of `{project}`. To change it, run on "
                            f"the server: gakusha project set-branch {project} {branch}",
         "base-mismatch": f"Someone else kept publishing `{project}`. Run this command again later.",
-        "commit-superseded": "Gakusha already published a newer commit. Run this command again to "
-                             "publish the latest one.",
-        "prefix-unavailable": "Gakusha cannot use the identifier prefix of this project.",
+        "commit-superseded": "Gakusha served this commit before and later replaced it, so running "
+                             "again will not help. To publish it anyway, add --accept-rewrite.",
+        "prefix-unavailable": "Gakusha cannot use the identifier prefix of this project. Ask "
+                              "whoever runs Gakusha.",
         "reindex-required": "Gakusha must rebuild its index before it accepts publications. Ask "
                             "whoever runs it.",
-        "too-large": "The context is larger than Gakusha accepts (10 MB).",
+        "too-large": "Gakusha refused the publication as too large.",
         "invalid": "Gakusha rejected the documents.",
         "malformed": "Gakusha did not understand the request. Musubi and Gakusha may be of "
                      "different versions: update both.",
         "embeddings-unavailable": "Gakusha cannot compute its search vectors now"
                                   f" ({_one_line(data.get('reason') or 'no reason given')}). "
-                                  "Nothing was published; try again later.",
+                                  "Nothing was published.",
         "database-unavailable": "Gakusha cannot reach its database. Nothing was published; try "
                                 "again later.",
     }
@@ -258,10 +298,6 @@ def _choose_branch(state: dict | None, wanted: str | None, project: str, root: P
     return state["branch"]
 
 
-def _count(value: object) -> int:
-    return len(value) if isinstance(value, list) else value if isinstance(value, int) else 0
-
-
 def _report(console: Console, answer: Answer, project: str, branch: str, commit: str,
             url: str) -> None:
     data = answer.data or {}
@@ -272,7 +308,7 @@ def _report(console: Console, answer: Answer, project: str, branch: str, commit:
     if answer.status == 200:
         console.say(f"`{project}` was already published: {where}.")
     else:
-        added, changed, retired = (_count(data.get(k)) for k in ("added", "changed", "retired"))
+        added, changed, retired = (data.get(k, 0) for k in ("added", "changed", "retired"))
         console.say(f"Published `{project}`: {where}: {added} added, {changed} changed, "
                     f"{retired} removed.")
 
@@ -308,6 +344,7 @@ def _publish(args: argparse.Namespace, console: Console) -> int:
         raise Stop(2, str(error)) from None
     if args.branch is not None:
         _check_branch(root, args.branch)
+        _check_remote_prefix(root, args.remote, args.branch)
     client = Client(url, token)
 
     for attempt in range(ATTEMPTS):
@@ -318,6 +355,10 @@ def _publish(args: argparse.Namespace, console: Console) -> int:
         published = state["commit"] if state else None
         if published and not args.accept_rewrite:
             _check_history(root, published, commit, branch)
+        # Before the checks: a fix that was not pushed is what would explain their errors.
+        if attempt == 0:
+            _warn_left_out(console, root, commit, branch)
+        _check_depth(root, published, commit)
         body = build(root, commit, branch, published, args.accept_rewrite)
         # The text is Git's, read as the checker reads it: every value stays text.
         named = yaml.load(body["vocabulary"].lstrip("\ufeff"), Loader=yaml.BaseLoader)["project"]
@@ -325,28 +366,47 @@ def _publish(args: argparse.Namespace, console: Console) -> int:
             raise Stop(1, f"The published commit names the project `{_one_line(named)}`, but your "
                           f"context/vocabulary.yaml says `{project}`. Update your folder or push "
                           "your change, so that both agree.")
-        if attempt == 0:
-            _warn_left_out(console, root, commit, branch)
         if args.dry_run:
             _describe(console, body, state, project)
             return 0
+        console.sent = True
         try:
             answer = client.publish(project, body)
+        except TooLarge as error:
+            size = math.ceil(error.size / 1024 / 1024 * 10) / 10
+            raise Stop(1, f"The publication takes {size} MB and Gakusha accepts "
+                          f"{LIMIT // 1024 // 1024} MB. Nothing was sent.") from None
         except Unreachable as error:
             raise Stop(2, f"The connection to Gakusha at {url} was lost ({_one_line(error)}). It "
                           "may have been published; running this command again is safe.") from None
         if answer.status in (200, 201):
-            _report(console, answer, project, branch, commit, url)
+            # It is published: an output that nobody reads any more changes nothing.
+            with contextlib.suppress(OSError):
+                _report(console, answer, project, branch, commit, url)
             return 0
+        console.sent = False  # Refused, so nothing was published.
         mismatch = answer.status == 409 and (answer.data or {}).get("error") == "base-mismatch"
         if not mismatch or attempt == ATTEMPTS - 1:
             raise _refused(answer, project, branch, url)
         console.warn("Gakusha changed while this ran; starting again.")
 
 
+class _Parser(argparse.ArgumentParser):
+    """argparse repeats what was typed, which may be a token."""
+
+    console: Console
+
+    def error(self, message: str) -> None:
+        self.print_usage(sys.stderr)
+        self.console.warn(f"{self.prog}: error: {message}")
+        sys.exit(2)
+
+
 def main(argv: list[str] | None = None) -> int:
     use_utf8()
-    parser = argparse.ArgumentParser(
+    console = Console()
+    console.token = os.environ.get("GAKUSHA_PUBLISH_TOKEN", "").strip()
+    parser = _Parser(
         description=__doc__.split("\n")[0], allow_abbrev=False,
         epilog="The token is read from GAKUSHA_PUBLISH_TOKEN and the address from GAKUSHA_URL "
                f"(default {DEFAULT_URL}).")
@@ -356,8 +416,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--accept-rewrite", action="store_true",
                         help="publish although the branch was rewritten or went back")
     parser.add_argument("--dry-run", action="store_true", help="check and list, send nothing")
+    parser.console = console
     args = parser.parse_args(argv)
-    console = Console()
     try:
         return _publish(args, console)
     except Stop as stop:
@@ -369,7 +429,9 @@ def main(argv: list[str] | None = None) -> int:
         console.warn(f"{error} Nothing was published.")
         return 1
     except OSError as error:
-        console.warn(f"Nothing was published: {_one_line(error)}")
+        outcome = ("It may have been published; running this command again is safe"
+                   if console.sent else "Nothing was published")
+        console.warn(f"{outcome}: {_one_line(error)}")
         return 1
     except KeyboardInterrupt:
         console.warn("Interrupted. Running this command again is safe.")

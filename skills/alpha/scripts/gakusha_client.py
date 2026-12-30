@@ -13,10 +13,19 @@ from urllib.parse import quote, urlsplit
 GET_SECONDS = 30
 PUT_SECONDS = 600
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
+LIMIT = 10 * 1024 * 1024  # The largest body Gakusha reads.
 
 
 class Unreachable(Exception):
     """The request got no complete answer."""
+
+
+class TooLarge(Exception):
+    """The publication is larger than Gakusha reads; `size` is in bytes."""
+
+    def __init__(self, size: int):
+        super().__init__(size)
+        self.size = size
 
 
 @dataclass(frozen=True)
@@ -52,6 +61,9 @@ def check_url(url: str) -> str:
             or parts.scheme not in ("http", "https") or not parts.hostname):
         raise ValueError("GAKUSHA_URL must be an address like https://host or "
                          "https://host:port/path, without user, `?` or `#`.")
+    # A trailing dot is a legal way to write a host; an empty or too long part is not.
+    if not all(0 < len(label) <= 63 for label in parts.hostname.removesuffix(".").split(".")):
+        raise ValueError("GAKUSHA_URL has a host name that cannot exist.")
     if parts.scheme == "http" and parts.hostname not in LOCAL_HOSTS:
         raise ValueError("GAKUSHA_URL must use https. Plain http is only accepted for 127.0.0.1 "
                          "and localhost, because the token would travel readable.")
@@ -87,8 +99,11 @@ class Client:
         return self._send("GET", project, None, GET_SECONDS)
 
     def publish(self, project: str, body: dict) -> Answer:
-        return self._send("PUT", project, json.dumps(body, ensure_ascii=False).encode("utf-8"),
-                          PUT_SECONDS)
+        encoded = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        # Gakusha stops reading a larger body, which looks like a lost connection.
+        if len(encoded) > LIMIT:
+            raise TooLarge(len(encoded))
+        return self._send("PUT", project, encoded, PUT_SECONDS)
 
     def _send(self, method: str, project: str, body: bytes | None, seconds: float) -> Answer:
         address = f"{self.url}/projects/{quote(project, safe='')}/context"

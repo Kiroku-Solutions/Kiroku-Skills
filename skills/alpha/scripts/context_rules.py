@@ -200,7 +200,9 @@ _GIT_LOCATION = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
 
 def git_environment() -> dict[str, str]:
     """The environment for a Git command that must act on the folder it is given."""
-    return {name: value for name, value in os.environ.items() if name not in _GIT_LOCATION}
+    # Hooks and filters run by Git have no use for the token that publishes.
+    hidden = (*_GIT_LOCATION, "GAKUSHA_PUBLISH_TOKEN")
+    return {name: value for name, value in os.environ.items() if name.upper() not in hidden}
 
 
 def _git(root: Path, *args: str) -> bool:

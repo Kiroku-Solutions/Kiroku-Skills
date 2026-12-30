@@ -88,7 +88,7 @@ def checkout(project_root: Path, commit: str) -> Iterator[Path]:
         # Hooks set in the configuration ignore hooksPath and run when `worktree add` checks
         # out, so the files are written afterwards.
         git_output(project_root, *plain, "worktree", "add", "--no-checkout", "--detach", str(copy),
-             commit)
+                   commit)
         # The reset overwrites files: never without proof that it acts on the copy.
         if not os.path.samefile(git_line(copy, "rev-parse", "--show-toplevel"), copy):
             raise PublicationError("Git does not see the temporary copy as its own checkout.")
@@ -98,14 +98,14 @@ def checkout(project_root: Path, commit: str) -> Iterator[Path]:
         _discard(project_root, copy)
 
 
-def _is_document(path: str) -> bool:
+def is_document(path: str) -> bool:
     """Whether load_context would read this path, relative to context/."""
     return path.lower().endswith(".md") and not is_left_out(PurePosixPath(path))
 
 
 def has_commit(project_root: Path, commit: str) -> bool:
     return run_git(project_root, "rev-parse", "--verify", "--quiet", "--end-of-options",
-                f"{commit}^{{commit}}").returncode == 0
+                   f"{commit}^{{commit}}").returncode == 0
 
 
 def commits_by_path(project_root: Path, base: str | None, commit: str) -> dict[str, list[dict]]:
@@ -113,10 +113,10 @@ def commits_by_path(project_root: Path, base: str | None, commit: str) -> dict[s
     folder = f"{project_prefix(project_root)}context/"
     revisions = f"{base}..{commit}" if base and has_commit(project_root, base) else commit
     # -c lists what a merge changed itself; --full-history keeps the branches it discarded.
-    output = git_output(project_root, "log", "-z", "-c", "--name-status", "--no-renames", "--no-relative",
-                  "--root",
-                  "--full-history", "--no-show-signature", "--encoding=UTF-8",
-                  "--format=%x01%H%x00%an%x00%aI", revisions, "--", "context")
+    output = git_output(project_root, "log", "-z", "-c", "--name-status", "--no-renames",
+                        "--no-relative", "--root", "--full-history", "--no-show-signature",
+                        "--encoding=UTF-8", "--format=%x01%H%x00%an%x00%aI", revisions, "--",
+                        "context")
     tokens = iter(output.decode("utf-8", errors="replace").split("\0"))
     changes: dict[str, list[dict]] = {}
     entry: dict = {}
@@ -125,7 +125,7 @@ def commits_by_path(project_root: Path, base: str | None, commit: str) -> dict[s
             entry = {"commit": token[1:], "author": next(tokens), "date": next(tokens)}
         elif token.strip():  # A status; its path follows.
             path = next(tokens).removeprefix(folder)
-            if _is_document(path):
+            if is_document(path):
                 changes.setdefault(path, []).append(entry)
     return changes
 
@@ -163,7 +163,8 @@ def _check(project_root: Path, commit: str) -> tuple[Context, list[Finding]]:
 
 def _content(project_root: Path, commit: str, path: str) -> str:
     # From Git, not from a folder: line endings and the BOM must arrive as committed.
-    return git_output(project_root, "cat-file", "blob", f"{commit}:./context/{path}").decode("utf-8")
+    blob = f"{commit}:./context/{path}"
+    return git_output(project_root, "cat-file", "blob", blob).decode("utf-8")
 
 
 def _shared_vocabulary() -> dict:
@@ -177,7 +178,7 @@ def build(project_root: Path, commit: str, branch: str, base: str | None,
           accept_rewrite: bool) -> dict:
     """Return the body of the publication, or raise PublicationError."""
     commit = git_line(project_root, "rev-parse", "--verify", "--end-of-options",
-                   f"{commit}^{{commit}}")
+                      f"{commit}^{{commit}}")
     with checkout(project_root, commit) as copy:
         try:
             context, findings = _check(copy, commit)
