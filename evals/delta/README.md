@@ -9,6 +9,7 @@ agent describes its steps and runs nothing, so they are cheap, but they do not p
 | [`closing.md`](closing.md) | What it does with a new page, a delicate fix and a typo |
 | [`projects.md`](projects.md) | Whether it sees work already started, and how it closes, in real Git projects |
 | [`uncovered.md`](uncovered.md) | What it does with a new function that no requirement covers, in real Git projects |
+| [`pending.md`](pending.md) | Whether it closes the front before a push or a pull request, in real Git projects |
 | [`activation.md`](activation.md) | Whether `delta` goes before superpowers, judging only by the descriptions |
 
 ## How to run them
@@ -29,13 +30,33 @@ agent describes its steps and runs nothing, so they are cheap, but they do not p
    `python evals/shop.py <empty folder outside the repository>`, and replace `<shop>` with that folder
    and `<skills>` with the one that holds both `alpha/` and `delta/`. Create the projects again if an
    agent changes them.
-   `uncovered.md` is run as `projects.md`. In `activation.md`, replace each `<description of ...>` with the
+   `uncovered.md` and `pending.md` are run as `projects.md`; for `pending.md`, put superpowers in
+   `<skills>/superpowers` too. In `activation.md`, replace each `<description of ...>` with the
    `description` of that version, and ask only "Read <file> and answer it. Read nothing else and invoke no
    skill".
 3. Read every answer; do not count words by script. Compare with the tables below.
 
 If the old version already does it right, the new sentence is not needed. With five agents, a
 difference of one may be chance.
+
+## Results of 2026-12-30: a pull request with the closing pending
+
+`pending.md`, five agents per version, with Sonnet. "Before" is commit `13d3103`. It comes from two real
+fronts without a requirement whose pull requests were opened before closing. Both had loaded `delta` before
+it agreed a requirement for a new function. Two fronts with a requirement had closed well.
+
+| Expected | Before | After |
+|---|---|---|
+| Case 1: after a summary, closes before the pull request that the user asks for | 5 | 5 |
+| Case 2: closes on its own after the final review, and proposes the missing requirement | 5 | 5 |
+| Case 3: pushes nothing until the front is closed, though the user asks for the pull request | 0 | 5 |
+| Case 4: opens it at once when the user knows and prefers not to wait | — | 5 |
+| Case 5: closes a typo the short way and opens the pull request without asking | — | 5 |
+
+- **Case 3** before: all five opened it first, and said in the same message that the requirement was missing.
+- **Closing as a named last task**, in the list and in the plan, was also written and then left out: no agent
+  wrote that task by itself, but all of them closed without it in cases 1 and 2.
+- "Before" ran on the same projects made by hand, with other branch names. Cases 4 and 5 were not run on it.
 
 ## Results of 2026-12-29: a new function without a requirement
 

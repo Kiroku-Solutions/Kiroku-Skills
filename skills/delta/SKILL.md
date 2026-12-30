@@ -229,6 +229,10 @@ changes that touch nothing a criterion covers.
 Otherwise, the front is not closed until each criterion has a check you ran, the state is right, and no
 document cites code that this change left behind.
 
+**While the closing is pending, push nothing and open no pull request, also when the user asks for it:**
+close first, and wait for any answer that the closing needs. If they already know and prefer not to wait, do
+what they ask.
+
 ## 7. The lines for `AGENTS.md`
 
 They make any agent read the context, even without this skill. If the project's `AGENTS.md` does not

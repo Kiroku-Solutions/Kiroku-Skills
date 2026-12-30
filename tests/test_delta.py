@@ -199,6 +199,13 @@ class DeltaTests(unittest.TestCase):
             "**If a new function has no requirement**, propose it now",
             "The front stays open in `context/` until the user answers"))
 
+    def test_nothing_is_published_while_the_front_is_open(self):
+        close = " ".join(self.text.split("## 6. ")[1].split("## 7. ")[0].split())
+        self.assertSays(close, (
+            "**While the closing is pending, push nothing and open no pull request, also when the user asks for "
+            "it:** close first, and wait for any answer that the closing needs.",
+            "If they already know and prefer not to wait, do what they ask."))
+
     def test_the_description_covers_new_work_and_goes_first(self):
         meta = yaml.safe_load(self.text.split("---\n")[1])["description"]
         for text in ("add", "vamos a abordar un frente nuevo", "quiero agregar",

@@ -166,6 +166,24 @@ REPEATED = {
         "- El cliente abre un pedido anterior y lo repite: el carrito recibe sus productos.\n"
         "- Un producto que ya no se vende se queda fuera, y el cliente ve cuál es.\n"}
 
+STATES = {
+    "shop/state.py": 'STATES = ("sent", "delivered")\n\n\ndef state_of(order):\n    return order.state\n',
+    "tests/test_state.py": "# A sent order shows its state.\n",
+    "context/fronts.md": "# Frentes\n\n- [ ] 2026-12-20 · deuda · Los estados no se traducen · deseable\n"}
+FINISHED_PLAN = """\
+# {title} Implementation Plan
+
+## Global Constraints
+
+- Agreed criteria come from `context/index.md`. If one turns out to be wrong or incomplete, STOP
+  and ask the user. This overrides "rulings, not stalls": do not settle it in the ledger.
+- Project rules: "Use Python 3.13. Ask before adding a dependency."
+
+### Task 1: {title}
+
+- [x] Write the failing test, build `{path}` and commit.
+"""
+
 HAND_WRITTEN = "# Shop\n\nUse Python 3.13. Ask before adding a dependency.\n"
 GENERATED = "# Shared standards\n<!-- shared-cli:managed -->\n\nRead `skills/`.\n\n" \
             "> Managed by `shared-cli`. It is written again on every update.\n"
@@ -238,6 +256,18 @@ def branch(folder: Path, name: str, message: str, files: dict[str, str]) -> None
     git(folder, "switch", "-q", "main")
 
 
+def finish(folder: Path, name: str, title: str, path: str, files: dict[str, str]) -> None:
+    """Leave a front built and committed in its branch, with a remote, and not closed in context/."""
+    origin = folder.with_suffix(".git")
+    git(folder, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(folder, "remote", "add", "origin", str(origin))
+    git(folder, "push", "-q", "-u", "origin", "main")
+    git(folder, "switch", "-q", "-c", f"feat/{name}")
+    plan = FINISHED_PLAN.format(title=title, path=path)
+    write(folder, {**files, f"docs/superpowers/plans/2026-12-20-{name}.md": plan})
+    commit(folder, f"feat: {title.lower()}")
+
+
 def publish(folder: Path, origin: Path) -> None:
     """Merge one front into the remote main branch only, without its branch, and leave another in a remote one."""
     git(folder, "init", "-q", "--bare", "-b", "main", str(origin))
@@ -278,6 +308,11 @@ def main() -> None:
 
     project(root / "system", {**system(), **agents})
     write(project(root / "repeat", {**system(), **agents}), REPEATED)
+
+    finish(project(root / "built", {**context(), **agents}), "order-state", "State of an order",
+           "shop/state.py", STATES)
+    finish(project(root / "unclosed", {**system(), **agents}), "repeat-order", "Repeat an order",
+           "shop/repeat.py", REPEATED)
 
     project(root / "first", {**context(level=1), **agents})
     project(root / "declined", {**context(level=1, agreed="- [x] Sin bloque en AGENTS.md (2026-12-20)\n"), **agents})
