@@ -220,11 +220,14 @@ Leave it out of the questions you ask again when they go unanswered.
 3. Fix the document, not the symptom: an origin added only to silence the checker is a false
    statement.
 4. Show a summary of one screen: what is defined, what is missing, any contradictions. Mention
-   which documents have open questions. They are published with them; only errors hold one back.
+   which documents have open questions. Those are published; one error stops the whole publication.
 5. Ask whether to correct, continue or stop, and mark the level `closed` in `plan.md` once the
    user accepts it.
 6. From level 2 on, if documents outside the context deal with what you just closed, offer once, in a
    sentence, to consolidate them. Drop it if the user declines.
+
+After merging into the reference branch, a person can publish the context to Gakusha with
+`scripts/publish_context.py`; mention it, and never run it yourself.
 
 When a level contradicts one above, show the clash and agree on which one changes.
 

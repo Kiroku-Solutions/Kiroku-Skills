@@ -10,8 +10,8 @@ its template:
 | Limitations | `limitation/limitations.md` | `assets/templates/limitations.md` |
 
 Work in that order. Use the topic `general` in the three; modules appear in level 2. Leave
-`related` empty unless one truly rests on another: an error in a document also keeps the ones
-that cite it from being published, so a courtesy link holds back both.
+`related` empty unless one truly rests on another: one error stops the whole publication, and
+`HELD` also marks the documents that cite the wrong one, so a courtesy link hides where it is.
 
 ## Before asking
 

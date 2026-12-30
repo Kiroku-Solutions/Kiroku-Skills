@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import yaml
 
@@ -247,14 +247,19 @@ def _load_plan(root: Path, findings: list[Finding]) -> tuple[dict[str, str], str
     return (skipped if isinstance(skipped, dict) else {}), (section.text.strip() if section else "")
 
 
+def is_left_out(relative: PurePath) -> bool:
+    """Whether a path relative to context/ is working material or hidden, not a document."""
+    return (relative.as_posix() in WORKING_FILES or relative.parts[0] in IGNORED_FOLDERS
+            or any(p.startswith(".") for p in relative.parts))
+
+
 def load_context(root: Path) -> Context:
     root = Path(root)
     findings: list[Finding] = []
     documents = []
     for path in sorted(root.rglob("*.md")):
         relative = path.relative_to(root)
-        if (relative.as_posix() in WORKING_FILES or relative.parts[0] in IGNORED_FOLDERS
-                or any(p.startswith(".") for p in relative.parts)):
+        if is_left_out(relative):
             continue
         document = _parse(path, relative.as_posix(), findings)
         if document:
