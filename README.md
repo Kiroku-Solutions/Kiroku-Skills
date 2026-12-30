@@ -199,6 +199,8 @@ read -rs GAKUSHA_PUBLISH_TOKEN && export GAKUSHA_PUBLISH_TOKEN
 
 In bash nothing is shown while it waits: paste the token and press Enter.
 
+If your SSH key has a passphrase, run the command yourself in a terminal, so that SSH can ask for it.
+
 If Gakusha is not on this machine, set its address too, after the token:
 
 ```powershell

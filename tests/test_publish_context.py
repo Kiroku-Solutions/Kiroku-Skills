@@ -396,6 +396,56 @@ class PublishTests(CommandCase):
         self.assertNotIn("\r", output)
         self.assertIn("remote: ?[2Jgone\nfatal: no", output)
 
+    def ssh_refuses(self, reason, then=None):
+        """Make the first download fail as ssh does; `then` answers the ones that use the terminal."""
+        refused = subprocess.CompletedProcess([], 128, b"", reason)
+        real, self.downloads = publication.run_git, []
+
+        def fake(root, *args, terminal=False):
+            if args[0] not in ("fetch", "ls-remote"):
+                return real(root, *args)
+            self.downloads.append((args[0], terminal))
+            return (then or real(root, *args)) if terminal else refused
+        return mock.patch("publish_context.run_git", fake)
+
+    def test_ssh_can_ask_in_the_terminal(self):
+        for reason in (b"git@host: Permission denied (publickey).", b"Host key verification failed."):
+            with self.subTest(reason), self.ssh_refuses(reason), \
+                    mock.patch("publish_context._ssh_needs_terminal", return_value=True):
+                code, output = self.publish()
+                self.assertEqual(code, 0, output)
+                self.assertEqual(self.downloads, [("fetch", False), ("fetch", True)])
+
+    def test_ssh_asked_and_it_still_fails(self):
+        failed = subprocess.CompletedProcess([], 128, b"", None)
+        with self.ssh_refuses(b"Permission denied (publickey).", failed), \
+                mock.patch("publish_context._ssh_needs_terminal", return_value=True):
+            code, output = self.publish()
+        self.assertEqual(code, 2, output)
+        self.assertEqual(self.downloads, [("fetch", False), ("fetch", True)])  # Not asked a third time.
+        self.assertIn("Git says why above", output)
+
+    def test_ssh_cannot_ask_without_a_terminal(self):
+        with self.ssh_refuses(b"Permission denied (publickey)."):
+            code, output = self.publish()
+        self.assertEqual(code, 2, output)
+        self.assertNotIn(("fetch", True), self.downloads)
+        self.assertIn("run this command yourself in a terminal", output)
+
+    def test_other_failures_do_not_use_the_terminal(self):
+        with self.ssh_refuses(b"Could not resolve hostname"), \
+                mock.patch("publish_context._ssh_needs_terminal", return_value=True):
+            code, output = self.publish()
+        self.assertEqual(code, 2, output)
+        self.assertNotIn(("fetch", True), self.downloads)
+        self.assertNotIn("in a terminal", output)
+
+    def test_git_shares_the_terminal_only_when_asked(self):
+        with mock.patch("subprocess.run", wraps=subprocess.run) as run:
+            publication.run_git(self.root, "rev-parse", "HEAD")
+            publication.run_git(self.root, "rev-parse", "HEAD", terminal=True)
+        self.assertEqual([call.kwargs["stderr"] for call in run.call_args_list], [subprocess.PIPE, None])
+
     def test_remote_name_in_the_branch(self):
         for answers in ([not_published()], [served(self.first)]):
             with self.subTest(answers[0][0]):
