@@ -36,7 +36,7 @@ flowchart LR
 ## Requirements
 
 - Git
-- Python 3 with [PyYAML](https://pypi.org/project/PyYAML/), for the checker of `alpha`:
+- Python 3.9 or later with [PyYAML](https://pypi.org/project/PyYAML/), for the checker of `alpha`:
   `python -m pip install pyyaml`
 - [superpowers](https://github.com/obra/superpowers), recommended for `delta`. Without it, `delta`
   follows a shorter route. It is installed separately in each agent, as shown below
@@ -168,12 +168,17 @@ It validates the documents, warns when cited code has changed, and regenerates `
 python skills/alpha/scripts/publish_context.py path/to/project --branch main
 ```
 
+The script is part of the `alpha` skill. If you installed the plugin, ask your agent for its full path.
+
 It publishes the `context/` that is pushed to the reference branch of the project: the commit on the
 remote, never your folder. It first runs the checker on that commit, and any error stops the whole
-publication. It warns you about the documents and vocabulary that are left out
-because they are not committed, or not in the published commit. A shallow clone may need
-`git fetch --unshallow` first, so that the authors are right. It changes no file and no local branch
-of your project.
+publication. It lists your local changes to the documents and the vocabulary that are not published,
+because they are not committed or not in the published commit: Gakusha gets the version that was
+pushed. A shallow clone may need `git fetch --unshallow` first, so that the authors are right.
+
+Your folder must be on a branch that has `context/`, because the name of the project is read there. The
+command changes no file and no local branch of your project. It only updates the remote-tracking
+branch, such as `origin/main`, as `git fetch` does.
 
 It needs a Gakusha server and a token with permission to publish:
 
@@ -191,6 +196,8 @@ $env:GAKUSHA_PUBLISH_TOKEN = [Net.NetworkCredential]::new("", (Read-Host "Token"
 ```bash
 read -rs GAKUSHA_PUBLISH_TOKEN && export GAKUSHA_PUBLISH_TOKEN
 ```
+
+In bash nothing is shown while it waits: paste the token and press Enter.
 
 If Gakusha is not on this machine, set its address too, after the token:
 
@@ -210,7 +217,8 @@ export GAKUSHA_URL=https://gakusha.example.com
 | `--accept-rewrite` | Publishes although the branch was rewritten or went back |
 
 Only the name of each author is sent, not the e-mail address. The exit code is 0 when it was published
-or nothing had changed, 1 when it was refused, and 2 when it could not run or connect.
+or nothing had changed, 1 when it was refused, 2 when it could not run or connect, and 130 when you
+stopped it with Ctrl+C.
 
 ## Checking the old documentation
 

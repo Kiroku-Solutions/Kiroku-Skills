@@ -1068,6 +1068,14 @@ class ContractTests(unittest.TestCase):
 
 
 class DocumentationTests(unittest.TestCase):
+    def test_no_guide_says_that_an_error_holds_back_only_some_documents(self):
+        for path, said in (("SKILL.md", "one error stops the whole publication"),
+                           ("references/metadata.md", "stops the whole publication"),
+                           ("references/level-1-project.md", "stops the whole publication")):
+            with self.subTest(path):
+                text = (ROOT / "skills" / "alpha" / path).read_text(encoding="utf-8")
+                self.assertIn(said, " ".join(text.split()))
+
     def test_the_token_prompt_is_pasted_alone(self):
         blocks = (ROOT / "README.md").read_text(encoding="utf-8").split("```")[1::2]
         prompts = [b for b in blocks if "Read-Host" in b or "read -rs" in b]
