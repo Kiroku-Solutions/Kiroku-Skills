@@ -9,7 +9,7 @@ SKILL = ALPHA.parent / "delta"
 # The superpowers skills the design relies on. Any other name would point nowhere.
 SUPERPOWERS = {"brainstorming", "writing-plans", "executing-plans", "subagent-driven-development",
                "systematic-debugging", "test-driven-development", "verification-before-completion",
-               "finishing-a-development-branch"}
+               "finishing-a-development-branch", "requesting-code-review"}
 PLAN_RULES = """\
 - Agreed criteria come from `<context>/index.md`. If one turns out to be wrong or incomplete, STOP
   and ask the user. This overrides "rulings, not stalls": do not settle it in the ledger.
@@ -94,6 +94,25 @@ class DeltaTests(unittest.TestCase):
         commits = " ".join(self.text.split("**Commits.**")[1].split("**Who wins:**")[0].split())
         self.assertIn("leave the design and the plan uncommitted until the execution is approved",
                       commits)
+
+    def test_the_look_is_reused_or_recorded_in_the_context(self):
+        standards = " ".join(self.text.split("### Standards")[1].split("## 4. ")[0].split())
+        self.assertIn("**Reuse the look the code already has**", standards)
+        self.assertIn("record it in `context/` with `alpha`, not in files of the standard's own",
+                      standards)
+        # Only installed skills count, so naming one would point nowhere for most people.
+        self.assertNotIn("ui-ux-pro-max", self.text + self.closing)
+
+    def test_a_delicate_fix_is_reviewed_before_closing(self):
+        build = " ".join(self.text.split("## 4. ")[1].split("## 5. ")[0].split())
+        close = " ".join(self.text.split("## 6. ")[1].split("## 7. ")[0].split())
+        for text in ("permissions, money or stored data", "more than one hypothesis",
+                     "`superpowers:requesting-code-review`", "`git diff HEAD -- <files>`",
+                     "Any other fix goes straight to closing"):
+            with self.subTest(text):
+                self.assertIn(text, build)
+        self.assertIn("after its review, if it needs one, and "
+                      "`superpowers:verification-before-completion`", close)
 
     def test_only_known_superpowers_skills(self):
         named = set(re.findall(r"superpowers:([\w-]+)", self.text + self.closing))

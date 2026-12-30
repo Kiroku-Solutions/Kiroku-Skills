@@ -103,6 +103,9 @@ standards, say how to write it well.
 - **A project document wins over a standard.** When they clash, follow the document and tell the
   user in one line. If no document covers the exception, ask which one holds and have `alpha`
   record it.
+- **Reuse the look the code already has**, such as its colours and typography. If it has none, propose
+  one with the standard. Once the user accepts it, record it in `context/` with `alpha`, not in files
+  of the standard's own.
 - Standards do not decide the process; superpowers does. If two skills share a name, use the one
   from the plugin, such as `superpowers:brainstorming`.
 
@@ -118,6 +121,13 @@ standards, say how to write it well.
 Asking for a fix is already the yes for that fix, and only for it: if the rest of the same criterion
 also fails, say so and offer it. If the user asks to see a design or a plan, take the first route,
 whatever the size.
+
+**A delicate fix gets one review.** A plan already ends with a review of the whole branch; a fix or
+a small change has none. When it touches permissions, money or stored data, or finding its cause took
+more than one hypothesis, request one with `superpowers:requesting-code-review` once the tests pass,
+also when the user is in a hurry. That skill compares commits and this work has none yet, so have the
+reviewer read `git diff HEAD -- <files>` and the new files in full. Without subagents, review it
+yourself and say that nobody independent did. Any other fix goes straight to closing.
 
 **Hand over what is settled:** the identifiers, the agreed criteria, the limits that apply, the
 rules of the project, the standards, and what is still to be decided. Brainstorming should then ask
@@ -169,9 +179,10 @@ closing one needs a yes each time, because other people see it.
 
 ## 6. Close
 
-Do it after the final review, or after `superpowers:verification-before-completion` in a fix, and
-**before** `superpowers:finishing-a-development-branch`, so that the code and its documents go in
-together. Read `references/closing.md` and follow it, also for a small fix: there it is short.
+Do it after the final review of a plan. In a fix, do it after its review, if it needs one, and
+`superpowers:verification-before-completion`. Always do it **before**
+`superpowers:finishing-a-development-branch`, so that the code and its documents go in together.
+Read `references/closing.md` and follow it, also for a small fix: there it is short.
 
 The front is not closed until each criterion has a check you ran, the state is right, and no
 document cites code that this change left behind.
