@@ -172,7 +172,8 @@ It publishes the `context/` that is pushed to the reference branch of the projec
 remote, never your folder. It first runs the checker on that commit, and any error stops the whole
 publication. It warns you about the documents and vocabulary that are left out
 because they are not committed, or not in the published commit. A shallow clone may need
-`git fetch --unshallow` first, so that the authors are right. It changes no file and no local branch of your project.
+`git fetch --unshallow` first, so that the authors are right. It changes no file and no local branch
+of your project.
 
 It needs a Gakusha server and a token with permission to publish:
 
