@@ -10,6 +10,9 @@ from unittest import mock
 
 from support import BODIES, DEFAULT_VOCAB, PERSON, codes, doc, git
 
+from context_model import load_context
+from context_rules import git_environment
+import publication
 from publication import PublicationError, build, checkout, commits_by_path
 
 RF = "functional-requirement/RF-001.md"
@@ -40,6 +43,9 @@ class PublicationCase(unittest.TestCase):
         # The setting of the machines that publish; nothing may depend on the global one.
         git(self.root, "config", "core.autocrlf", "true")
 
+    def read(self, rel):
+        return (self.root / rel).read_bytes()
+
     def write(self, files):
         for rel, content in files.items():
             target = self.root / rel
@@ -65,6 +71,15 @@ class PublicationCase(unittest.TestCase):
     def blob(self, commit, path):
         command = ["git", "-C", str(self.root), "cat-file", "blob", f"{commit}:{path}"]
         return subprocess.run(command, check=True, capture_output=True).stdout
+
+    def commit_entry(self, path, target, mode="100644"):
+        """Commit a path that this file system may be unable to hold."""
+        name = path if isinstance(path, bytes) else path.encode("utf-8")
+        subprocess.run(["git", "-C", str(self.root), "update-index", "-z", "--index-info"],
+                       input=f"{mode} {target}\t".encode("ascii") + name + b"\0", check=True,
+                       capture_output=True, env=git_environment())
+        git(self.root, "commit", "-q", "-m", "entry")
+        return git(self.root, "rev-parse", "HEAD")
 
     def assert_nothing_left(self):
         listed = git(self.root, "worktree", "list", "--porcelain")
@@ -131,6 +146,13 @@ class PayloadTests(PublicationCase):
         payload = self.build(commit)
         self.assertEqual([d["path"] for d in payload["documents"]], [ADR, RF])
         self.assertEqual(git(self.root, "config", "core.sparseCheckout"), "true")
+
+    def test_replaced_objects_are_not_published(self):
+        commit = self.context()
+        (self.tmp / "other.md").write_bytes(doc(title="Otro").encode("utf-8"))
+        other = git(self.root, "hash-object", "-w", str(self.tmp / "other.md"))
+        git(self.root, "replace", git(self.root, "rev-parse", f"{commit}:{RF_PATH}"), other)
+        self.assertEqual(self.build(commit)["documents"], [{"path": RF, "content": doc()}])
 
     def test_accents_and_spaces_in_paths(self):
         rel = "functional-requirement/RF-001 recuperación de año.md"
@@ -223,6 +245,64 @@ class CheckTests(PublicationCase):
         self.assertIn("has no context/ folder", str(raised.exception))
         self.assert_nothing_left()
 
+    def test_paths_that_differ_only_in_case_are_rejected(self):
+        first = self.context({ADR: doc("adr")})
+        blob = git(self.root, "rev-parse", f"{first}:context/{ADR}")
+        error = self.fails(self.commit_entry("context/adr/adr-001.md", blob))
+        self.assertIn(f"context/{ADR}", str(error))
+        self.assertIn("context/adr/adr-001.md", str(error))
+        self.assertIn("only in case", str(error))
+
+    def test_a_vocabulary_repeated_in_another_case_is_rejected(self):
+        first = self.context()
+        blob = git(self.root, "rev-parse", f"{first}:context/vocabulary.yaml")
+        error = self.fails(self.commit_entry("context/Vocabulary.yaml", blob))
+        self.assertIn("context/Vocabulary.yaml", str(error))
+
+    def test_a_document_that_the_copy_does_not_hold_is_named(self):
+        commit = self.context({RF: doc(), ADR: doc("adr")})
+        def without_adr(folder):
+            context = load_context(folder)
+            context.documents = [d for d in context.documents if d.rel != ADR]
+            return context
+        with mock.patch("publication.load_context", without_adr):
+            error = self.fails(commit)
+        self.assertIn(f"context/{ADR}", str(error))
+        self.assertNotIn(RF, str(error))
+
+    def test_document_name_that_is_not_utf8(self):
+        first = self.context()
+        blob = git(self.root, "rev-parse", f"{first}:{RF_PATH}")
+        error = self.fails(self.commit_entry(b"context/adr/a\xf1o.md", blob))
+        self.assertIn("context/adr/a?o.md", str(error))
+        self.assertIn("UTF-8", str(error))
+
+    def test_text_that_only_a_filter_makes_readable(self):
+        self.context()
+        # Like a filter that decrypts: the file is text once checked out, and not in Git.
+        git(self.root, "config", "filter.odd.smudge", "LC_ALL=C tr -d '\\377'")
+        for path in (RF_PATH, "context/vocabulary.yaml"):
+            with self.subTest(path):
+                self.write({RF_PATH: doc(), "context/vocabulary.yaml": DEFAULT_VOCAB,
+                            ".gitattributes": f"{path} filter=odd\n"})
+                error = self.fails(self.commit({path: self.read(path) + b"\xff"}))
+                self.assertIn(f"{path} is not UTF-8 text in commit", str(error))
+
+    def test_source_inside_a_submodule(self):
+        first = self.context()
+        self.commit_entry("libs/shared", first, "160000")
+        self.write({"libs/shared/code.py": "x\n"})
+        source = f"{PERSON}\n  - path: libs/shared/code.py\n    date: 2026-12-28"
+        gone = f"{PERSON}\n  - path: libs/other.py\n    date: 2026-12-28"
+        self.write({RF_PATH: doc(sources=source), f"context/{ADR}": doc("adr", sources=gone)})
+        git(self.root, "add", "context")
+        git(self.root, "commit", "-q", "-m", "cite")
+        error = self.fails(git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual(codes(error.findings, "error"), ["source.not-found"] * 2)
+        said = {f.path: f.message for f in error.findings if f.level == "error"}
+        self.assertIn("submodule `libs/shared`", said[RF])
+        self.assertEqual(said[ADR], "`libs/other.py` does not exist.")
+
     def test_unreadable_copy_is_reported_without_traceback(self):
         commit = self.context()
         failure = OSError(36, "File name too long", "somewhere")
@@ -256,6 +336,41 @@ class HistoryTests(PublicationCase):
                 changes = commits_by_path(self.root, base, second)
                 self.assertEqual([c["commit"] for c in changes[RF]], [second, first])
         self.assertEqual(self.build(second, "0" * 40)["baseCommit"], "0" * 40)
+
+    def test_addresses_are_removed_from_the_authors(self):
+        for author, expected in (("Ana Pérez", "Ana Pérez"),
+                                 ("ana@example.test", "unknown"),
+                                 ("Ana  Pérez ana@example.test", "Ana Pérez"),
+                                 ("Ana <ana at@example.test> Pérez", "Ana Pérez"),
+                                 ("Ana<ana@example.test>Pérez", "Ana Pérez"),
+                                 ("Ana <ana@example.test", "Ana"),
+                                 ("Ana <x> (ana@example.test)", "Ana <x>"),
+                                 ("Ana\u00a0ana@example.test", "Ana"), ("@", "unknown"),
+                                 (" ", "unknown")):
+            with self.subTest(author):
+                self.assertEqual(publication.without_addresses(author), expected)
+
+    def test_a_name_that_is_an_address_is_not_published(self):
+        base = self.context()
+        named = "GIT_AUTHOR_NAME"
+        with mock.patch.dict(os.environ, {named: "ana@example.test"}):
+            first = self.commit({RF_PATH: doc(title="Uno")})
+        with mock.patch.dict(os.environ, {named: "Ana ana@example.test"}):
+            second = self.commit({RF_PATH: doc(title="Dos")})
+        changes = commits_by_path(self.root, base, second)[RF]
+        self.assertEqual([(c["commit"], c["author"]) for c in changes],
+                         [(second, "Ana"), (first, "unknown")])
+
+    def test_a_branch_whose_changes_were_discarded_keeps_its_authors(self):
+        base = self.context()
+        git(self.root, "checkout", "-q", "-b", "side")
+        side = self.commit({RF_PATH: doc(title="Lado")}, ANA)
+        git(self.root, "checkout", "-q", "main")
+        main = self.commit({RF_PATH: doc(title="Principal")})
+        git(self.root, "merge", "-q", "-s", "ours", "-m", "merge", "side")
+        changes = commits_by_path(self.root, base, git(self.root, "rev-parse", "HEAD"))[RF]
+        self.assertEqual({(c["commit"], c["author"]) for c in changes},
+                         {(side, "Ana Pérez"), (main, "t")})
 
     def test_rename_counts_for_both_paths(self):
         base = self.context()

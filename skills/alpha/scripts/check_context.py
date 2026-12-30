@@ -57,8 +57,8 @@ def main(argv: list[str] | None = None) -> int:
             status = f"HELD {name} {' '.join(reasons)}" if reasons else f"READY {name} {paths[name]}"
             print(redact(status))
     if args.write_index:
-        (args.context / "index.md").write_text(render_index(ctx, findings), encoding="utf-8",
-                                               newline="\n")
+        # Bytes keep the line endings: write_text only takes `newline` from Python 3.10 on.
+        (args.context / "index.md").write_bytes(render_index(ctx, findings).encode("utf-8"))
     errors = sum(f.level == "error" for f in findings)
     print(f"{len(ctx.documents)} documents, {errors} errors, {len(findings) - errors} warnings")
     return 1 if errors else 0

@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -45,12 +46,54 @@ def refusal(status, error, message="Said by the server.", **more):
     return status, {"error": error, "message": message, "findings": [], **more}
 
 
+COMMIT = re.compile(r"[0-9a-f]{40}")
+DATE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-]\d\d:\d\d)")
+
+
+def drift(raw):
+    """Say how a body differs from what the real server accepts, or None."""
+    def texts(value):
+        return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+    def rows(value, *names):
+        return isinstance(value, list) and all(
+            isinstance(row, dict) and set(row) == set(names) and texts(list(row.values()))
+            for row in value)
+
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return "it is not JSON in UTF-8"
+    checks = {
+        "commit": lambda v: isinstance(v, str) and COMMIT.fullmatch(v),
+        "branch": lambda v: isinstance(v, str) and v.strip(),
+        "baseCommit": lambda v: v is None or isinstance(v, str) and COMMIT.fullmatch(v),
+        "acceptRewrite": lambda v: isinstance(v, bool),
+        "vocabulary": lambda v: isinstance(v, str),
+        "sharedVocabulary": lambda v: (isinstance(v, dict) and set(v) == {"kinds", "taskTypes"}
+                                       and rows(v["kinds"], "name", "code", "description")
+                                       and texts(v["taskTypes"])),
+        "documents": lambda v: v and rows(v, "path", "content"),
+        "staleDocuments": lambda v: texts(v) and set(v) <= {d["path"] for d in body["documents"]},
+        "changes": lambda v: isinstance(v, dict) and all(
+            rows(commits, "commit", "author", "date")
+            and all(COMMIT.fullmatch(c["commit"]) and DATE.fullmatch(c["date"]) for c in commits)
+            for commits in v.values()),
+    }
+    if not isinstance(body, dict) or set(body) != set(checks):
+        return "its members are not the nine of the contract"
+    return next((f"`{name}` is not valid" for name, valid in checks.items()
+                 if not valid(body[name])), None)
+
+
 class Handler(BaseHTTPRequestHandler):
     def answer(self):
         server = self.server
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length)
         server.requests.append((self.command, self.path, dict(self.headers), body))
+        if self.command == "PUT" and drift(body):
+            server.drifts.append(drift(body))
         queue = server.answers[self.command]
         status, data = queue.pop(0) if len(queue) > 1 else queue[0]
         if status == "drop":
@@ -83,6 +126,8 @@ class Server(ThreadingHTTPServer):
 def start_server(case):
     server = Server(("127.0.0.1", 0), Handler)
     server.requests = []
+    server.drifts = []
+    case.addCleanup(lambda: case.assertEqual(server.drifts, []))
     server.answers = {"GET": [not_published()], "PUT": [created()]}
     server.release = threading.Event()
     server.location = ""
@@ -215,6 +260,65 @@ class PublishTests(CommandCase):
         self.assertEqual((self.body()["branch"], self.body()["baseCommit"]), ("main", None))
         self.assertIs(self.body()["acceptRewrite"], False)
 
+    def test_says_what_it_is_doing(self):
+        errors = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+            self.assertEqual(main([str(self.root), "--branch", "main"]), 0)
+        checking, sending = errors.getvalue().splitlines()
+        self.assertEqual(checking, f"Checking commit {self.first[:7]} of `main`...")
+        self.assertTrue(sending.startswith("Sending 1 document; the first time may take minutes"),
+                        sending)
+        output = self.publish("--dry-run")[1]
+        self.assertIn("Checking commit", output)
+        self.assertNotIn("Sending", output)
+
+    def test_nothing_of_the_users_repository_changes(self):
+        other = self.tmp / "other"
+        git(self.tmp, "clone", "-q", str(self.remote), str(other))
+        git(other, "tag", "old", self.first)
+        second = commit(other, {f"context/{ADR}": doc("adr")})
+        git(other, "tag", "-a", "new", "-m", "new")
+        git(other, "push", "-q", "--tags", "origin", "main")
+        self.write({f"context/{RF}": doc(title="Sin confirmar"), "notes.txt": "x"})
+        git(self.root, "add", "notes.txt")
+        # A date the index does not know: any command allowed to would write it there.
+        os.utime(self.root / "context" / "vocabulary.yaml", (1, 1))
+
+        def state():
+            files = {p.relative_to(self.root).as_posix(): p.read_bytes()
+                     for p in self.root.rglob("*")
+                     if p.is_file() and ".git" not in p.relative_to(self.root).parts}
+            private = {name: (self.root / ".git" / name).read_bytes()
+                       for name in ("index", "config", "HEAD")}
+            refs = dict(line.split() for line in git(
+                self.root, "for-each-ref", "--format=%(refname) %(objectname)").splitlines())
+            return files, private, refs
+
+        before = state()
+        code, output = self.publish()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.body()["commit"], second)
+        files, private, refs = state()
+        self.assertEqual(refs.pop("refs/remotes/origin/main"), second)
+        self.assertEqual(before[2].pop("refs/remotes/origin/main"), self.first)
+        self.assertEqual((files, private, refs), before)
+        self.assert_nothing_left()
+
+    def test_a_sha256_repository_is_refused_before_sending(self):
+        remote, root = self.tmp / "remote256.git", self.tmp / "repo256"
+        git(self.tmp, "init", "-q", "--bare", "--object-format=sha256", str(remote))
+        git(self.tmp, "init", "-q", "-b", "main", "--object-format=sha256", str(root))
+        git(root, "remote", "add", "origin", str(remote))
+        commit(root, context_files({RF: doc()}))
+        git(root, "push", "-q", "origin", "main")
+        for args in ([], ["--dry-run"]):
+            with self.subTest(args):
+                code, output = self.run_main("--branch", "main", *args, root=root)
+                self.assertEqual(code, 1, output)
+                self.assertIn("SHA-256", output)
+                self.assertEqual(len(output.strip().splitlines()), 1, output)
+        self.assertEqual(self.sent(), [])
+
     def test_unchanged_is_said(self):
         self.server.answers = {"GET": [served(self.first)], "PUT": [created(200, 0)]}
         code, output = self.run_main()
@@ -336,6 +440,22 @@ class PublishTests(CommandCase):
                 self.assertNotIn(TOKEN, output.getvalue())
                 self.assertNotIn(PLAIN_TOKEN, output.getvalue())
 
+    def test_unknown_arguments_are_named_without_their_values(self):
+        for args, named in ((["--token", "some-secret"], "--token"),
+                            (["--token=some-secret", "--other"], "--token --other"),
+                            (["-t", "some-secret"], ""), (["some-secret"], "")):
+            with self.subTest(args):
+                output = io.StringIO()
+                with contextlib.redirect_stderr(output), self.assertRaises(SystemExit) as raised:
+                    main([str(self.root), *args])
+                self.assertEqual(raised.exception.code, 2)
+                last = output.getvalue().splitlines()[-1]
+                self.assertNotIn("some-secret", output.getvalue())
+                self.assertIn("unrecognized arguments", last)
+                if named:
+                    self.assertTrue(last.endswith(f": {named}"), last)
+        self.assertEqual(self.server.requests, [])
+
     def test_vocabulary_with_a_project_that_is_not_a_name(self):
         for value in ("[a, b]", "{a: b}"):
             with self.subTest(value):
@@ -383,6 +503,12 @@ class PublishTests(CommandCase):
         self.assertEqual(self.body()["commit"], self.first)
 
 
+WARNING = ("These local changes are not published; Gakusha gets the version that was pushed:\n")
+UNCOMMITTED = "  Not committed:\n"
+UNPUBLISHED = ("  Committed, but not in the published commit (push them, or merge them into "
+               "`main`):\n")
+
+
 class LeftOutTests(CommandCase):
     def broken_on_the_remote(self):
         self.context({RF: doc(drop=("title",))})
@@ -392,49 +518,72 @@ class LeftOutTests(CommandCase):
         code, output = self.publish()
         self.assertEqual(code, 1, output)
         self.assertIn(reason, output)
-        self.assertIn("Not included", output)
+        self.assertIn(WARNING, output)
         for name in names:
-            self.assertIn(f"\n  {name}", output)
+            self.assertIn(f"\n    {name}\n", output)
         self.assertEqual(self.sent(), [])
 
     def test_an_uncommitted_fix_is_named_when_the_check_fails(self):
         self.broken_on_the_remote()
         self.write({f"context/{RF}": doc()})
-        self.assert_refused_with_warning("1 error", f"context/{RF}")
+        self.assert_refused_with_warning("1 error", f"context/{RF} (changed)")
 
     def test_a_fix_not_pushed_is_named_when_the_check_fails(self):
         self.broken_on_the_remote()
         self.context()
-        self.assert_refused_with_warning("1 error", f"context/{RF}")
+        self.assert_refused_with_warning("1 error", f"context/{RF} (changed)")
 
     def test_a_context_never_committed_is_named(self):
         git(self.root, "rm", "-q", "-r", "--cached", "context")
         git(self.root, "commit", "-q", "-m", "without")
         self.push()
-        self.assert_refused_with_warning("no context/ folder", f"context/{RF}",
-                                         "context/vocabulary.yaml")
+        self.assert_refused_with_warning("no context/ folder", f"context/{RF} (new)",
+                                         "context/vocabulary.yaml (new)")
 
     def test_only_what_would_be_published_is_named(self):
         unpublished = ("plan.md", "index.md", "fronts.md", "notes.txt", "superpowers/design.md")
         self.commit({f"context/{name}": "x" for name in unpublished[:2]})
         self.write({f"context/{name}": "y" for name in unpublished})
         output = self.publish()[1]
-        self.assertNotIn("Not included", output)
+        self.assertNotIn("not published", output)
 
-    def test_warns_about_changes_left_out(self):
-        self.commit({f"context/{ADR}": doc("adr")})
-        self.write({f"context/{RF}": doc(title="Sin confirmar"), "context/nuevo año.md": "x",
-                    "src/code.py": "x"})
+    def test_local_changes_are_listed_with_what_happened_to_each(self):
+        self.context({name: doc("adr", id=f"DEMO-ADR-00{number}") for number, name in
+                      enumerate(("adr/a.md", "adr/b.md", "adr/c.md", "adr/d.md"), 1)})
+        self.push()
+        (self.root / "context/adr/b.md").unlink()
+        self.commit({"context/adr/a.md": "x", "context/adr/new.md": "x"})
+        (self.root / "context/adr/d.md").unlink()
+        self.write({"context/adr/c.md": "x", "context/nuevo año.md": "x", "src/code.py": "x"})
+        expected = (WARNING + UNCOMMITTED + "    context/adr/c.md (changed)\n"
+                    "    context/adr/d.md (deleted)\n    context/nuevo año.md (new)\n"
+                    + UNPUBLISHED + "    context/adr/a.md (changed)\n"
+                    "    context/adr/b.md (deleted)\n    context/adr/new.md (new)\n")
         for args in ([], ["--dry-run"]):
             with self.subTest(args):
                 code, output = self.publish(*args)
                 self.assertEqual(code, 0, output)
-                uncommitted, unpublished = output.split("not in the published commit")
-                self.assertIn("not committed", uncommitted)
-                self.assertIn(f"context/{RF}", uncommitted)
-                self.assertIn("context/nuevo año.md", uncommitted)
-                self.assertIn(f"context/{ADR}", unpublished)
+                self.assertIn(expected, output)
                 self.assertNotIn("src/code.py", output)
+        documents = {d["path"]: d["content"] for d in self.body()["documents"]}
+        self.assertEqual(documents["adr/d.md"], doc("adr", id="DEMO-ADR-004"))
+
+    def test_staged_changes_are_listed_the_same_way(self):
+        self.context({RF: doc(), ADR: doc("adr")})
+        self.push()
+        git(self.root, "rm", "-q", f"context/{ADR}")
+        self.write({f"context/{RF}": "x", "context/adr/new.md": "x"})
+        git(self.root, "add", "context")
+        output = self.publish()[1]
+        self.assertIn(WARNING + UNCOMMITTED + f"    context/{ADR} (deleted)\n"
+                      f"    context/adr/new.md (new)\n    context/{RF} (changed)\n", output)
+        self.assertNotIn(UNPUBLISHED, output)
+
+    def test_a_file_only_removed_from_the_index_is_listed_once(self):
+        git(self.root, "rm", "-q", "--cached", f"context/{RF}")
+        output = self.publish()[1]
+        self.assertIn(WARNING + UNCOMMITTED + f"    context/{RF} (changed)\n", output)
+        self.assertEqual(output.count(RF), 1)
 
     def test_project_in_a_subfolder_with_several_commits_left_out(self):
         app = self.root / "apps" / "web"
@@ -447,14 +596,14 @@ class LeftOutTests(CommandCase):
         code, output = self.run_main("--branch", "main", root=app)
         self.assertEqual(code, 0, output)
         for name in (ADR, "adr/ADR-002.md"):
-            self.assertIn(f"\n  context/{name}", output)
+            self.assertIn(f"\n    context/{name} (new)", output)
         self.assertNotIn("plan.md", output)
         self.assertNotIn("apps/web/context", output)
 
     def test_same_content_in_other_commits_is_not_warned_about(self):
         git(self.root, "commit", "-q", "--amend", "-m", "squashed elsewhere")
         output = self.publish()[1]
-        self.assertNotIn("Not included", output)
+        self.assertNotIn("not published", output)
 
 
 class HistoryTests(CommandCase):
@@ -481,6 +630,19 @@ class HistoryTests(CommandCase):
         code, output = self.run_main()
         self.assertEqual(code, 1, output)
         self.assertIn("--accept-rewrite", output)
+
+    def test_a_branch_just_chosen_on_the_server_is_not_called_rewritten(self):
+        published = self.commit({f"context/{ADR}": doc("adr")})
+        self.push()
+        git(self.root, "reset", "-q", "--hard", self.first)
+        self.commit({"src/other.py": "x"})
+        self.push("develop")
+        self.server.answers["GET"] = [served(published, "develop")]
+        code, output = self.run_main()
+        self.assertEqual(code, 1, output)
+        self.assertIn("moved to another branch", output)
+        self.assertIn("--accept-rewrite", output)
+        self.assertNotIn(f"{published[:7]} of `develop`", output)
 
     def test_accept_rewrite_is_sent(self):
         # The remote-tracking branch still holds the old commit: the fetch must move it back.
@@ -546,6 +708,19 @@ class HistoryTests(CommandCase):
         self.server.answers["GET"] = [served(published)]
         self.assert_needs_history(clone)
 
+    def test_an_older_branch_merged_after_the_shallow_clone(self):
+        git(self.root, "switch", "-q", "-c", "side")
+        self.commit({f"context/{ADR}": doc("adr")})
+        git(self.root, "switch", "-q", "main")
+        published = self.commit({"src/main.py": "x"})
+        self.push()
+        clone = self.shallow_clone()
+        git(self.root, "merge", "-q", "--no-ff", "side", "-m", "merge")
+        self.push()
+        # The merge brings the history from before the cut, which would all pass for new.
+        self.server.answers["GET"] = [served(published)]
+        self.assert_needs_history(clone)
+
     def test_base_mismatch_starts_again(self):
         self.server.answers = {"GET": [not_published(), served(self.first)],
                                "PUT": [refusal(409, "base-mismatch"), created()]}
@@ -567,8 +742,11 @@ class AnswerCase(CommandCase):
 
     def setUp(self):
         super().setUp()
-        body = {"commit": self.first, "branch": "main", "vocabulary": DEFAULT_VOCAB,
-                "documents": [], "changes": {}}
+        body = {"commit": self.first, "branch": "main", "baseCommit": None,
+                "acceptRewrite": False, "vocabulary": DEFAULT_VOCAB,
+                "sharedVocabulary": {"kinds": [], "taskTypes": []},
+                "documents": [{"path": RF, "content": doc()}], "staleDocuments": [],
+                "changes": {}}
         patch = mock.patch("publish_context.build", return_value=body)
         patch.start()
         self.addCleanup(patch.stop)
@@ -665,8 +843,10 @@ class RefusalTests(AnswerCase):
                 self.server.answers[method] = [answer]
                 code, output = self.publish()
                 self.assertEqual(code, 2, output)
-                self.assertEqual(len(output.strip().splitlines()), 1, output)
-                self.assertIn(self.server.url, output)
+                said = [line for line in output.splitlines()
+                        if not line.startswith(("Checking", "Sending"))]
+                self.assertEqual(len(said), 1, output)
+                self.assertIn(self.server.url, said[0])
 
     def test_redirect_is_not_followed(self):
         other = start_server(self)
@@ -838,7 +1018,8 @@ class DryRunTests(CommandCase):
         with mock.patch("publication.load_context", side_effect=KeyboardInterrupt):
             code, output = self.publish()
         self.assertEqual(code, 130, output)
-        self.assertEqual(len(output.strip().splitlines()), 1, output)
+        self.assertEqual(output.splitlines()[1:],
+                         ["Interrupted. Running this command again is safe."])
         self.assertEqual(self.sent(), [])
         self.assert_nothing_left()
 
@@ -866,7 +1047,24 @@ class DryRunTests(CommandCase):
                    "--branch", "main", "--dry-run"]
         result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stderr, f"Checking commit {self.first[:7]} of `main`...\n")
+
+
+class ContractTests(unittest.TestCase):
+    def test_the_fake_server_notices_a_drift(self):
+        commit = {"commit": "a" * 40, "author": "t", "date": "2026-12-28T10:00:00+01:00"}
+        good = {"commit": "a" * 40, "branch": "main", "baseCommit": None, "acceptRewrite": False,
+                "vocabulary": "x", "sharedVocabulary": {"kinds": [], "taskTypes": ["fix"]},
+                "documents": [{"path": RF, "content": "x"}], "staleDocuments": [RF],
+                "changes": {ADR: [commit]}}
+        self.assertIsNone(drift(json.dumps(good).encode("utf-8")))
+        for change in ({"extra": 1}, {"commit": "a" * 64}, {"branch": ""}, {"baseCommit": "a"},
+                       {"acceptRewrite": 0}, {"vocabulary": None}, {"sharedVocabulary": {}},
+                       {"documents": []}, {"staleDocuments": [ADR]},
+                       {"changes": {ADR: [{**commit, "date": "2026-12-28T10:00:00"}]}},
+                       {"changes": {ADR: [{**commit, "email": "x"}]}}):
+            with self.subTest(change):
+                self.assertIsNotNone(drift(json.dumps({**good, **change}).encode("utf-8")))
 
 
 class DocumentationTests(unittest.TestCase):

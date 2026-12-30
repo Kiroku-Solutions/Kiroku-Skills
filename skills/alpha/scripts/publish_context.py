@@ -21,8 +21,8 @@ from context_model import Finding, load_context
 from context_rules import redact
 from gakusha_client import (LIMIT, Answer, Client, TooLarge, Unreachable, check_token,
                             check_url)
-from publication import (PublicationError, build, git_line, git_output, has_commit, is_document,
-                         project_prefix, run_git)
+from publication import (PublicationError, build, git_line, git_output, has_commit,
+                         is_published, project_prefix, run_git)
 
 DEFAULT_URL = "http://127.0.0.1:8080"
 ATTEMPTS = 3
@@ -142,15 +142,22 @@ def _follows(root: Path, older: str, newer: str) -> bool:
     return result.returncode == 0
 
 
+def _check_identifiers(commit: str) -> None:
+    if len(commit) != 40:
+        raise Stop(1, "This repository names its commits with SHA-256, and Gakusha accepts only "
+                      "SHA-1 ones, of 40 digits. It cannot be published.")
+
+
 def _check_history(root: Path, published: str, commit: str, branch: str) -> None:
     if _follows(root, published, commit):
         return
-    start = f"Gakusha has commit {published[:7]} of `{branch}`, and "
+    start = f"Gakusha has commit {published[:7]}, and "
     if git_line(root, "rev-parse", "--is-shallow-repository") == "true":
         raise Stop(1, start + "this clone does not hold enough history to compare it. Run "
                               "git fetch --unshallow and try again.")
-    raise Stop(1, start + f"{commit[:7]} does not come after it: the branch was rewritten or went "
-                          "back. If that is intended, run again with --accept-rewrite.")
+    raise Stop(1, start + f"{commit[:7]} of `{branch}` does not come after it: the branch was "
+                          "rewritten or went back, or Gakusha was just moved to another branch. "
+                          "If that is intended, run again with --accept-rewrite.")
 
 
 def _check_depth(root: Path, published: str | None, commit: str) -> None:
@@ -161,10 +168,9 @@ def _check_depth(root: Path, published: str | None, commit: str) -> None:
     if git_line(root, "rev-parse", "--is-shallow-repository") != "true":
         return
     if published and has_commit(root, published):
-        cuts = (root / git_line(root, "rev-parse", "--git-path", "shallow")).read_text("ascii")
-        # A merged branch can be cut although the published commit is here.
-        read = git_line(root, "rev-list", f"{published}..{commit}")
-        if not set(cuts.split()) & set(read.split()):
+        # A merged branch can bring older history although the published commit is here. It then
+        # reaches a commit without parents: the first of the project, or one where Git cut.
+        if not git_line(root, "rev-list", "--max-parents=0", f"{published}..{commit}"):
             return
     raise Stop(1, "This clone does not hold enough history to say who wrote each document. Run "
                   "git fetch --unshallow and try again.")
@@ -174,37 +180,57 @@ def _names(output: bytes) -> list[str]:
     return [name for name in output.decode("utf-8", errors="replace").split("\0") if name]
 
 
-def _left_out(root: Path, commit: str) -> tuple[list[str], list[str]]:
-    """What would be published and is not committed, or is committed only outside `commit`."""
-    def published(name: str) -> bool:
-        rel = name.removeprefix("context/")
-        return rel == "vocabulary.yaml" or is_document(rel)
+def _what_happened(codes: list[str]) -> str:
+    """Say in one word what the codes of `git status` or `git diff` tell about a file."""
+    code = codes[0]
+    # Two codes: out of the index and still in the folder. The others are merge conflicts.
+    if len(codes) > 1 or "U" in code or code in ("AA", "DD"):
+        return "changed"
+    if code == "??" or "A" in code:
+        return "new"
+    return "deleted" if "D" in code else "changed"
 
+
+def _local_changes(prefix: str, entries: list[tuple[str, str]]) -> list[str]:
+    """Describe what happened to each file that Gakusha would receive, from (code, path)."""
+    codes: dict[str, list[str]] = {}
+    for code, path in entries:
+        name = path.removeprefix(prefix)
+        if is_published(name.removeprefix("context/")):
+            codes.setdefault(name, []).append(code)
+    return [f"{name} ({_what_happened(codes[name])})" for name in sorted(codes)]
+
+
+def _left_out(root: Path, commit: str) -> tuple[list[str], list[str]]:
+    """The local changes that are not committed, and those committed only outside `commit`."""
     prefix = project_prefix(root)
     status = git_output(root, "--no-optional-locks", "status", "--porcelain", "-z", "-uall",
                         "--no-renames", "--", "context")
-    uncommitted = [entry[3:].removeprefix(prefix) for entry in _names(status)]
-    uncommitted = [name for name in uncommitted if published(name)]
+    uncommitted = _local_changes(prefix, [(entry[:2], entry[3:]) for entry in _names(status)])
     if not has_commit(root, "HEAD"):
         return uncommitted, []
     changed = git_output(root, "log", "-z", "--name-only", "--no-renames", "--no-relative",
                          "--format=", "--no-show-signature", f"{commit}..HEAD", "--", "context")
     # A squash or a cherry-pick publishes the same content in another commit.
-    different = git_output(root, "diff", "-z", "--name-only", "--no-renames", "--no-relative",
-                           "--no-ext-diff", commit, "HEAD", "--", "context")
-    unpublished = set(_names(changed)) & set(_names(different))
-    unpublished = {name.removeprefix(prefix) for name in unpublished}
-    return uncommitted, sorted(filter(published, unpublished))
+    different = _names(git_output(root, "diff", "-z", "--name-status", "--no-renames",
+                                  "--no-relative", "--no-ext-diff", commit, "HEAD", "--",
+                                  "context"))
+    mine = set(_names(changed))
+    return uncommitted, _local_changes(prefix, [
+        (code, path) for code, path in zip(different[::2], different[1::2]) if path in mine])
 
 
 def _warn_left_out(console: Console, root: Path, commit: str, branch: str) -> None:
     uncommitted, unpublished = _left_out(root, commit)
-    for files, why in ((uncommitted, "they are not committed"),
-                       (unpublished, f"they are not in the published commit (push them, or merge "
-                                     f"them into `{branch}`)")):
+    lines = []
+    for files, where in ((uncommitted, "Not committed"),
+                         (unpublished, "Committed, but not in the published commit (push them, or "
+                                       f"merge them into `{branch}`)")):
         if files:
-            console.warn("\n".join([f"Not included, because {why}:",
-                                    *(f"  {_one_line(name)}" for name in files)]))
+            lines += [f"  {where}:", *(f"    {_one_line(file)}" for file in files)]
+    if lines:
+        console.warn("\n".join(["These local changes are not published; Gakusha gets the version "
+                                "that was pushed:", *lines]))
 
 
 # --- What Gakusha says ---
@@ -352,6 +378,7 @@ def _publish(args: argparse.Namespace, console: Console) -> int:
         branch = _choose_branch(state, args.branch, project, root)
         _check_branch(root, branch)  # The served one is someone else's text.
         commit = _fetch(root, args.remote, branch)
+        _check_identifiers(commit)
         published = state["commit"] if state else None
         if published and not args.accept_rewrite:
             _check_history(root, published, commit, branch)
@@ -359,6 +386,7 @@ def _publish(args: argparse.Namespace, console: Console) -> int:
         if attempt == 0:
             _warn_left_out(console, root, commit, branch)
         _check_depth(root, published, commit)
+        console.warn(f"Checking commit {commit[:7]} of `{branch}`...")
         body = build(root, commit, branch, published, args.accept_rewrite)
         # The text is Git's, read as the checker reads it: every value stays text.
         named = yaml.load(body["vocabulary"].lstrip("\ufeff"), Loader=yaml.BaseLoader)["project"]
@@ -369,6 +397,9 @@ def _publish(args: argparse.Namespace, console: Console) -> int:
         if args.dry_run:
             _describe(console, body, state, project)
             return 0
+        count = len(body["documents"])
+        console.warn(f"Sending {count} document{'s' if count != 1 else ''}; the first time may "
+                     "take minutes, while Gakusha prepares its search...")
         console.sent = True
         try:
             answer = client.publish(project, body)
@@ -395,6 +426,14 @@ class _Parser(argparse.ArgumentParser):
     """argparse repeats what was typed, which may be a token."""
 
     console: Console
+
+    def parse_args(self, args=None, namespace=None):
+        known, unknown = self.parse_known_args(args, namespace)
+        if unknown:
+            options = [value.split("=", 1)[0] for value in unknown if value.startswith("--")]
+            self.error(f"unrecognized arguments: {' '.join(options)}" if options else
+                       "unrecognized arguments, not repeated here in case one is a credential")
+        return known
 
     def error(self, message: str) -> None:
         self.print_usage(sys.stderr)

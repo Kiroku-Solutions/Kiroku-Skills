@@ -202,7 +202,9 @@ def git_environment() -> dict[str, str]:
     """The environment for a Git command that must act on the folder it is given."""
     # Hooks and filters run by Git have no use for the token that publishes.
     hidden = (*_GIT_LOCATION, "GAKUSHA_PUBLISH_TOKEN")
-    return {name: value for name, value in os.environ.items() if name.upper() not in hidden}
+    kept = {name: value for name, value in os.environ.items() if name.upper() not in hidden}
+    # `git replace` swaps contents in this clone only: what counts is what everyone else has.
+    return {**kept, "GIT_NO_REPLACE_OBJECTS": "1"}
 
 
 def _git(root: Path, *args: str) -> bool:

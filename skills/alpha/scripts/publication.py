@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +25,8 @@ _PLAIN = ("-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-c", "core.
           "-c", "core.sparseCheckout=false")
 # Windows keeps a file locked for a moment after a program closes it.
 _WAITS = (0.1, 0.3, 0.6)
+_LINK, _SUBMODULE = "120000", "160000"  # Modes of Git.
+_BRACKETED_ADDRESS = re.compile(r"<[^<>]*@[^<>]*>")
 
 
 class PublicationError(Exception):
@@ -103,9 +107,20 @@ def is_document(path: str) -> bool:
     return path.lower().endswith(".md") and not is_left_out(PurePosixPath(path))
 
 
+def is_published(path: str) -> bool:
+    """Whether Gakusha receives this path, relative to context/."""
+    return path == "vocabulary.yaml" or is_document(path)
+
+
 def has_commit(project_root: Path, commit: str) -> bool:
     return run_git(project_root, "rev-parse", "--verify", "--quiet", "--end-of-options",
                    f"{commit}^{{commit}}").returncode == 0
+
+
+def without_addresses(author: str) -> str:
+    """Remove emails from a name, with the rule of Gakusha: a name can be typed any way."""
+    words = _BRACKETED_ADDRESS.sub(" ", author).split()
+    return " ".join(word for word in words if "@" not in word) or "unknown"
 
 
 def commits_by_path(project_root: Path, base: str | None, commit: str) -> dict[str, list[dict]]:
@@ -122,7 +137,8 @@ def commits_by_path(project_root: Path, base: str | None, commit: str) -> dict[s
     entry: dict = {}
     for token in tokens:
         if token.startswith("\x01"):
-            entry = {"commit": token[1:], "author": next(tokens), "date": next(tokens)}
+            entry = {"commit": token[1:], "author": without_addresses(next(tokens)),
+                     "date": next(tokens)}
         elif token.strip():  # A status; its path follows.
             path = next(tokens).removeprefix(folder)
             if is_document(path):
@@ -130,32 +146,76 @@ def commits_by_path(project_root: Path, base: str | None, commit: str) -> dict[s
     return changes
 
 
-def _reject_links(project_root: Path, commit: str) -> None:
-    """A link is checked through to its target, but Git holds only the target's name."""
-    listed = git_output(project_root, "ls-tree", "-r", "-z", commit, "--", "context")
-    for entry in listed.decode("utf-8", errors="replace").split("\0"):
-        details, _, path = entry.partition("\t")
+def _modes(project_root: Path, commit: str) -> dict[str, str]:
+    """Give the mode in Git of each file of the project, by its path from the project."""
+    listed = git_output(project_root, "ls-tree", "-r", "-z", commit)
+    entries = listed.decode("utf-8", errors="surrogateescape").split("\0")
+    return {path: details.split()[0]
+            for details, _, path in (entry.partition("\t") for entry in entries if entry)}
+
+
+def _documents(modes: dict[str, str], commit: str) -> set[str]:
+    """List the documents of the commit, refusing names that some system cannot hold apart."""
+    documents: set[str] = set()
+    seen: dict[str, str] = {}
+    for path, mode in modes.items():
+        if not path.startswith("context/"):
+            continue
         rel = path.removeprefix("context/")
-        # Any link, folders included: what lies behind one would be left out without a word.
-        if details.startswith("120000") and not is_left_out(PurePosixPath(rel)):
+        # Windows and macOS keep only one of the two files, and the other would be retired.
+        twin = seen.setdefault(rel.lower(), rel)
+        if twin != rel and (is_published(twin) or is_published(rel)):
+            raise PublicationError(f"context/{twin} and {path} differ only in case in commit "
+                                   f"{commit[:7]}, and some systems cannot hold both. Rename or "
+                                   "delete one.")
+        # A link is checked through to its target, but Git holds only the target's name. Any
+        # link, folders included: what lies behind one would be left out without a word.
+        if mode == _LINK and not is_left_out(PurePosixPath(rel)):
             raise PublicationError(f"{path} is a symbolic link in commit {commit[:7]}; "
                                    "put the file itself there.")
+        if is_document(rel):
+            documents.add(rel)
+            try:
+                rel.encode("utf-8")
+            except UnicodeEncodeError:
+                shown = path.encode("utf-8", errors="replace").decode("utf-8")
+                raise PublicationError(f"The name of {shown} is not UTF-8 text in commit "
+                                       f"{commit[:7]}. Rename it.") from None
+    return documents
 
 
-def _check(project_root: Path, commit: str) -> tuple[Context, list[Finding]]:
+def _explain_submodule(finding: Finding, submodules: set[str]) -> Finding:
+    """Such a file is in the user's folder, so `does not exist` would only puzzle."""
+    cited = re.match(r"`(.+?)` does not exist", finding.message)
+    if finding.code != "source.not-found" or not cited:
+        return finding
+    for folder in PurePosixPath(cited[1]).parents:
+        if folder.as_posix() in submodules:
+            return dataclasses.replace(
+                finding, message=f"`{cited[1]}` is in the Git submodule `{folder}`. Files of "
+                                 "submodules cannot be cited, because the commit does not hold "
+                                 "them.", fix="Cite a file of this repository.")
+    return finding
+
+
+def _check(project_root: Path, commit: str, modes: dict[str, str],
+           documents: set[str]) -> tuple[Context, list[Finding]]:
     folder = project_root / "context"
-    missing = f"Commit {commit[:7]} has no context/ folder."
-    if not project_root.is_dir():  # The project's own folder is newer than the commit.
-        raise PublicationError(missing)
-    _reject_links(project_root, commit)
     if not folder.is_dir():
-        raise PublicationError(missing)
+        raise PublicationError(f"Commit {commit[:7]} has no context/ folder.")
     context = load_context(folder)
-    findings = run_rules(context, project_root)
+    submodules = {path for path, mode in modes.items() if mode == _SUBMODULE}
+    findings = [_explain_submodule(f, submodules) for f in run_rules(context, project_root)]
     errors = sum(f.level == "error" for f in findings)
     if errors:
         raise PublicationError(f"The context of commit {commit[:7]} has {errors} "
                                f"error{'s' if errors > 1 else ''}.", findings)
+    different = sorted(documents ^ {d.rel for d in context.documents})
+    if different:
+        names = ", ".join(f"context/{rel}" for rel in different)
+        raise PublicationError(f"This system does not read the same documents that commit "
+                               f"{commit[:7]} holds. Check the upper and lower case of these names "
+                               f"and of their folders: {names}.")
     if not context.documents:
         raise PublicationError(f"Commit {commit[:7]} has no documents in context/.", findings)
     return context, findings
@@ -164,7 +224,12 @@ def _check(project_root: Path, commit: str) -> tuple[Context, list[Finding]]:
 def _content(project_root: Path, commit: str, path: str) -> str:
     # From Git, not from a folder: line endings and the BOM must arrive as committed.
     blob = f"{commit}:./context/{path}"
-    return git_output(project_root, "cat-file", "blob", blob).decode("utf-8")
+    try:
+        return git_output(project_root, "cat-file", "blob", blob).decode("utf-8")
+    except UnicodeDecodeError:
+        raise PublicationError(f"context/{path} is not UTF-8 text in commit {commit[:7]}, although "
+                               "it is once checked out: a filter changes it, for example to "
+                               "decrypt it. Gakusha can only receive what Git holds.") from None
 
 
 def _shared_vocabulary() -> dict:
@@ -179,9 +244,11 @@ def build(project_root: Path, commit: str, branch: str, base: str | None,
     """Return the body of the publication, or raise PublicationError."""
     commit = git_line(project_root, "rev-parse", "--verify", "--end-of-options",
                       f"{commit}^{{commit}}")
+    modes = _modes(project_root, commit)
+    documents = _documents(modes, commit)
     with checkout(project_root, commit) as copy:
         try:
-            context, findings = _check(copy, commit)
+            context, findings = _check(copy, commit, modes, documents)
         except OSError as error:
             raise PublicationError(f"The copy of commit {commit[:7]} cannot be read (a path may "
                                    f"be too long): {error}") from None
