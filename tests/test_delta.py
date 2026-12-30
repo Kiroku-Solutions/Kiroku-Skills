@@ -114,6 +114,42 @@ class DeltaTests(unittest.TestCase):
         self.assertIn("after its review, if it needs one, and "
                       "`superpowers:verification-before-completion`", close)
 
+    def test_a_change_that_alters_nothing_closes_short(self):
+        self.assertLess(self.closing.index("## The short way out"), self.closing.index("## 1. "))
+        short = " ".join(self.closing.split("## The short way out")[1].split("## 1. ")[0].split())
+        for text in ("alters no criterion", "everything the documents say is still true",
+                     "Leave out the table, the states, the sources and the checker",
+                     "A delicate fix always follows the numbered steps",
+                     "If a document is no longer true, follow the numbered steps"):
+            with self.subTest(text):
+                self.assertIn(text, short)
+
+    def test_a_delicate_fix_is_reviewed_without_superpowers(self):
+        row = next(line for line in self.text.splitlines() if line.startswith("| superpowers |"))
+        self.assertIn("A delicate fix is still reviewed", row)
+
+    def test_work_already_started_is_a_warning(self):
+        choose = " ".join(self.text.split("## 2. ")[1].split("## 3. ")[0].split())
+        commits = " ".join(self.text.split("**Commits.**")[1].split("**Who wins:**")[0].split())
+        outside = " ".join(self.text.split("## 7. ")[1].split("## 8. ")[0].split())
+        for text in ("also when the user named the front", "`git worktree list`", "local and remote",
+                     "clearly deals with the same thing", "It is a warning, not a lock",
+                     "If it is the branch you are on, go on without asking"):
+            with self.subTest(text):
+                self.assertIn(text, choose)
+        self.assertIn("includes the identifier", commits)
+        self.assertIn("the message of the first commit", commits)
+        self.assertIn("leave identifiers out of the code, the tests, the branches and the commits", outside)
+
+    def test_a_refusal_of_the_agents_lines_is_remembered(self):
+        alpha = " ".join((ALPHA / "SKILL.md").read_text(encoding="utf-8").split())
+        delta = " ".join(self.text.split("## 7. ")[1].split("## 8. ")[0].split())
+        for name, text in (("alpha", alpha), ("delta", delta)):
+            for expected in ("- [x] Sin bloque en AGENTS.md (2026-12-29)", "- [x] No block in AGENTS.md (2026-12-29)",
+                             "a tool generated it", "the same commit"):
+                with self.subTest(name, expected=expected):
+                    self.assertIn(expected, text)
+
     def test_only_known_superpowers_skills(self):
         named = set(re.findall(r"superpowers:([\w-]+)", self.text + self.closing))
         self.assertEqual(named - SUPERPOWERS, set())

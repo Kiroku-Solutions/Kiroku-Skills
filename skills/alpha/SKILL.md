@@ -178,6 +178,26 @@ Every statement says where it comes from: a file you opened, a person, a documen
 decision, or pending. `references/metadata.md` has the exact form. If you deduced something and
 cannot point to its proof, ask or leave it as an open question.
 
+### The lines for `AGENTS.md`
+
+`assets/agents-block.md` makes any agent read the context, even without this skill. Offer it once, in the
+last sentence of your message, as soon as the first document is saved. When you continue a context whose
+`AGENTS.md` does not have the `## Project context` section, offer it in your first message.
+
+- Do not offer it when `plan.md` says that the user declined, nor when the context is outside the
+  repository: it would reveal private knowledge.
+- If the user is interested, show it with the real path of the context, and write it only after a yes.
+  Create `AGENTS.md` with only the block, or add it at the end of the one that exists and leave the rest
+  as it is.
+- If `AGENTS.md` says that a tool generated it, do not write there: the next update would erase the
+  block. Say so instead of offering it.
+- If `context/` is not in Git, say that both must go in the same commit. Otherwise the block would point
+  to a folder that the others do not have.
+- If there is a `CLAUDE.md` that does not import it, say that Claude Code will not read `AGENTS.md`, and
+  offer the line `@AGENTS.md`.
+- If the user declines, add it to `plan.md` under what was agreed, so that nobody asks again:
+  `- [x] Sin bloque en AGENTS.md (2026-12-29)`, or in English `- [x] No block in AGENTS.md (2026-12-29)`.
+
 ## 6. Close the level
 
 1. Go through the open questions and the inconsistencies of this level. Any the user was never
@@ -215,9 +235,4 @@ When a level contradicts one above, show the clash and agree on which one change
   copy a credential you come across. Tell the user where it is, without its value.
 - **No real personal data.** Use roles (`product-owner`) and invented examples.
 - **Directives start as `recommended`.** Only the user makes one mandatory.
-- **`AGENTS.md` is the other exception to the first rule.** When the user finishes, offer to add
-  `assets/agents-block.md`, which tells any agent to read the context. Show it with the real
-  path of the context, add it once and only if the user accepts, and leave the rest of the file as
-  it is. If the project has a `CLAUDE.md` that does not import it, say that Claude Code will not
-  read `AGENTS.md` and offer the line `@AGENTS.md`. Do not offer any of this when the context is
-  outside the repository: it would reveal private knowledge.
+- **`AGENTS.md` is the other exception to the first rule**, only with the lines of section 5 and a yes.

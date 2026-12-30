@@ -1,7 +1,19 @@
 # Closing a front
 
-Follow the steps in order. States and sources are facts you have checked, so change them without
-asking and say so. Anything that changes the **meaning** of a document needs the user's yes.
+States and sources are facts you have checked, so change them without asking and say so. Anything that
+changes the **meaning** of a document needs the user's yes.
+
+## The short way out
+
+For a change that alters no criterion, such as a typo, a colour or a comment. A delicate fix always
+follows the numbered steps.
+
+1. Run the test of the change.
+2. Search `context/` for the path of each file you touched and for the old text or value.
+3. If everything the documents say is still true, stop here: say what changed and offer the commit.
+   Leave out the table, the states, the sources and the checker.
+
+If a document is no longer true, follow the numbered steps, in order, as for any other change.
 
 ## 1. Check every criterion
 

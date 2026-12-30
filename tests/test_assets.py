@@ -202,6 +202,13 @@ class ConsolidateTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertIn(text, self.guide)
 
+    def test_agents_block_is_offered_from_the_first_document(self):
+        for expected in ("as soon as the first document is saved", "When you continue a context",
+                         "Create `AGENTS.md` with only the block", "it would reveal private knowledge"):
+            with self.subTest(expected):
+                self.assertIn(expected, self.skill)
+        self.assertNotIn("When the user finishes, offer", self.skill)
+
     def test_skill_offers_it_and_limits_it(self):
         for text in ("| The user asks to consolidate, or to clean up old documentation or agent files | "
                      "**Consolidate.** Read `references/consolidate.md` |",

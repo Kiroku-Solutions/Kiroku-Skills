@@ -51,7 +51,7 @@ after a small fix. They may believe it is installed, and only you can tell that 
 | Missing | What to do |
 |---|---|
 | `alpha` | Read the documents yourself. At closing, search `context/` for the paths you changed and update by hand, keeping the format. Leave `index.md`, which is generated, and say that nobody ran the checker |
-| superpowers | Follow the same route in short: agree the approach, a brief plan, test before code, final check. A fix only needs the last two. Install nothing |
+| superpowers | Follow the same route in short: agree the approach, a brief plan, test before code, final check. A fix only needs the last two. A delicate fix is still reviewed, as section 4 says. Install nothing |
 | `context/` | A small fix goes ahead; closing it is running the tests and telling the user what else you saw. For anything larger, propose defining it first with `alpha`. Create no `context/` for a note |
 
 ## 2. Choose
@@ -67,6 +67,18 @@ with its reason, and recommend one. Weigh them in this order:
 When two weigh the same, finish what is half done before starting something new. A front is one
 requirement, or several if they only make sense together; a large one can be built in parts. Work
 on one at a time.
+
+**Look first for work already started**, also when the user named the front, so that two sessions do not
+build the same thing. If there is a remote, run `git fetch`; if it fails, go on and say that you could
+not check it. Then look at `git worktree list` and at the branches not merged into the main one, local
+and remote: `git branch -a --no-merged <main branch>`. A front is started when one of them:
+
+- carries its identifier, in the name or in the message of a commit; or
+- clearly deals with the same thing. Many branches carry no identifier, so read their names too.
+
+Say which branch it is and the date of its last commit, and ask whether to go on there or choose another
+front. It is a warning, not a lock: a branch merged with a squash still looks unmerged. If it is the
+branch you are on, go on without asking. If there is none, do not mention it.
 
 A front marked "sin detallar" (not detailed) has no criteria yet, so nobody could tell when it is
 finished. Have `alpha` detail that requirement, and only that one, before building it.
@@ -157,6 +169,10 @@ review that reads the differences in the working folder. Create no branch then, 
 commits it isolates nothing. A fix or a small change has no such approval, so leave it uncommitted
 and offer the commit when you close.
 
+**The branch tells others that the front is taken.** Its name follows the project's custom and includes
+the identifier, such as `feat/shop-rf-012-order-state`. If a tool chooses the name, put the identifier in
+the message of the first commit.
+
 **Who wins:** the user and the rules of the project, then this skill, then superpowers for the
 process and the standards for the code. If the project forbids subagents, do not use them.
 
@@ -182,26 +198,35 @@ closing one needs a yes each time, because other people see it.
 Do it after the final review of a plan. In a fix, do it after its review, if it needs one, and
 `superpowers:verification-before-completion`. Always do it **before**
 `superpowers:finishing-a-development-branch`, so that the code and its documents go in together.
-Read `references/closing.md` and follow it, also for a small fix: there it is short.
+Read `references/closing.md` and follow it, also for a small fix. It starts with a short way out for
+changes that alter nothing agreed.
 
-The front is not closed until each criterion has a check you ran, the state is right, and no
+Otherwise, the front is not closed until each criterion has a check you ran, the state is right, and no
 document cites code that this change left behind.
 
 ## 7. The lines for `AGENTS.md`
 
 They make any agent read the context, even without this skill. If the project's `AGENTS.md` does not
 have the `## Project context` section, offer it once, in the last sentence of the message with which
-you close the first front, after any other question. If the user declines, drop it.
+you close the first front, after any other question. Do not offer it when `plan.md` says that the user
+declined. If they decline now, add it there under what was agreed, so that nobody asks again:
+`- [x] Sin bloque en AGENTS.md (2026-12-29)`, or in English `- [x] No block in AGENTS.md (2026-12-29)`.
 
 - If the user is interested, show `assets/agents-block.md` with the real path of the context and the
   place where the project keeps other pending work. Do not translate it: its heading is how `alpha`
-  and `delta` know later that it is there. Write it only after a yes, and never twice.
+  and `delta` know later that it is there. Write it only after a yes, and never twice: at the end of
+  the file, leaving the rest as it is, or in a new `AGENTS.md` with only the block.
+- If `AGENTS.md` says that a tool generated it, do not write there: the next update would erase the
+  block. Say so instead of offering it.
+- If `context/` is not in Git, say that both must go in the same commit. Otherwise the block would point
+  to a folder that the others do not have.
 - If there is a `CLAUDE.md` that does not import it, say that Claude Code will not read `AGENTS.md`,
   and propose adding the line `@AGENTS.md`.
 
 Without a context there is nothing to offer. **When it is outside the repository**, do not offer it
 either, because it would reveal private knowledge. Then keep designs and plans in `superpowers/`,
-inside the folder of the context, and leave identifiers out of the code, the tests and the commits.
+inside the folder of the context, and leave identifiers out of the code, the tests, the
+branches and the commits.
 
 ## 8. Safety
 
