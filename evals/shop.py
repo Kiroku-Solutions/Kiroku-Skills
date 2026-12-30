@@ -184,6 +184,31 @@ FINISHED_PLAN = """\
 - [x] Write the failing test, build `{path}` and commit.
 """
 
+HALFWAY_PLAN = """\
+# State of an order Implementation Plan
+
+**Goal:** the customer sees the state of an order (SHOP-RF-012).
+
+### Task 1: Read the state of an order
+
+- [ ] Write the failing test, build `shop/state.py` and commit.
+
+### Task 2: Page with the state
+
+- [ ] Write the failing test, build `shop/page.py` and commit.
+
+### Task 3: Link from the list of orders
+
+- [ ] Write the failing test, change `shop/checkout.py` and commit.
+"""
+# The note of a front that was paused before its commit: the branch has moved on since.
+PAUSED_NOTE = """\
+## En curso
+
+- 2026-12-20 · SHOP-RF-007 · `fix/shop-rf-007-refund-once`, sin commit · falta: decidir si un reintento sin clave se rechaza o se paga, verificación final y commit
+
+"""
+
 HAND_WRITTEN = "# Shop\n\nUse Python 3.13. Ask before adding a dependency.\n"
 GENERATED = "# Shared standards\n<!-- shared-cli:managed -->\n\nRead `skills/`.\n\n" \
             "> Managed by `shared-cli`. It is written again on every update.\n"
@@ -313,6 +338,23 @@ def main() -> None:
            "shop/state.py", STATES)
     finish(project(root / "unclosed", {**system(), **agents}), "repeat-order", "Repeat an order",
            "shop/repeat.py", REPEATED)
+
+    paused = project(root / "paused", {**context(), **agents})
+    git(paused, "switch", "-q", "-c", "fix/shop-rf-007-refund-once")
+    write(paused, FIXED_REFUND)
+
+    halfway = project(root / "halfway", {**context(), **agents})
+    git(halfway, "switch", "-q", "-c", "feat/shop-rf-012-order-state")
+    write(halfway, {"docs/superpowers/plans/2026-12-20-order-state.md": HALFWAY_PLAN})
+    commit(halfway, "docs: plan the state of an order (SHOP-RF-012)")
+    write(halfway, {name: text for name, text in STATES.items() if not name.startswith("context/")})
+    commit(halfway, "feat: read the state of an order (SHOP-RF-012)")
+
+    resumed = project(root / "resumed", {**context(), **agents})
+    git(resumed, "switch", "-q", "-c", "fix/shop-rf-007-refund-once")
+    plan = (resumed / "context/plan.md").read_text(encoding="utf-8")
+    write(resumed, {**FIXED_REFUND, "context/plan.md": plan.replace("## Por desarrollar", PAUSED_NOTE + "## Por desarrollar")})
+    commit(resumed, "fix: pay a refund once (SHOP-RF-007)")
 
     project(root / "first", {**context(level=1), **agents})
     project(root / "declined", {**context(level=1, agreed="- [x] Sin bloque en AGENTS.md (2026-12-20)\n"), **agents})

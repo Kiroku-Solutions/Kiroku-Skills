@@ -9,7 +9,7 @@ SKILL = ALPHA.parent / "delta"
 # The superpowers skills the design relies on. Any other name would point nowhere.
 SUPERPOWERS = {"brainstorming", "writing-plans", "executing-plans", "subagent-driven-development",
                "systematic-debugging", "test-driven-development", "verification-before-completion",
-               "finishing-a-development-branch", "requesting-code-review"}
+               "finishing-a-development-branch", "requesting-code-review", "receiving-code-review"}
 PLAN_RULES = """\
 - Agreed criteria come from `<context>/index.md`. If one turns out to be wrong or incomplete, STOP
   and ask the user. This overrides "rulings, not stalls": do not settle it in the ledger.
@@ -205,6 +205,30 @@ class DeltaTests(unittest.TestCase):
             "**While the closing is pending, push nothing and open no pull request, also when the user asks for "
             "it:** close first, and wait for any answer that the closing needs.",
             "If they already know and prefer not to wait, do what they ask."))
+
+    def test_the_route_of_a_fix_names_every_skill(self):
+        row = next(line for line in self.text.splitlines() if line.startswith("| Something fails"))
+        self.assertEqual(re.findall(r"superpowers:([\w-]+)", row), [
+            "systematic-debugging", "test-driven-development", "requesting-code-review",
+            "receiving-code-review", "verification-before-completion"])
+        build = " ".join(self.text.split("## 4. ")[1].split("## 5. ")[0].split())
+        self.assertIn("Give each skill of the route its own step in your task list, with its name.", build)
+
+    def test_a_paused_front_leaves_a_note(self):
+        pause = " ".join(self.text.split("### Pausing before the front is closed")[1].split("## 7. ")[0].split())
+        tidy = " ".join(self.closing.split("## 6. ")[1].split("## 7. ")[0].split())
+        self.assertSays(pause, (
+            "When the user stops a front that has started, write in `context/` what the next session needs, "
+            "before you answer.",
+            "If nothing has been built or decided yet, write nothing.",
+            "Only closing makes it `implementado`.",
+            "Write there what the product does and lacks; the final check, the closing and the commit are work, "
+            "and go in step 3.",
+            "**A decision nobody has taken** goes there too, as an open question: `plan.md` is not published.",
+            "one line in `plan.md`, under `## En curso` (`## In progress`)",
+            "Replace the line that the front already had.",
+            "Run the checker with `--write-index`."))
+        self.assertIn("Delete the line of the front under `## En curso` in `plan.md`, if it was paused.", tidy)
 
     def test_the_description_covers_new_work_and_goes_first(self):
         meta = yaml.safe_load(self.text.split("---\n")[1])["description"]

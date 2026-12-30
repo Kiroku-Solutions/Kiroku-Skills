@@ -150,9 +150,12 @@ standards, say how to write it well.
 | Situation | Route |
 |---|---|
 | New function, with its requirement agreed as section 2 says, or a missing part | `superpowers:brainstorming` → `superpowers:writing-plans` → `superpowers:executing-plans` or `superpowers:subagent-driven-development` |
-| Something fails, or differs from what was agreed | `superpowers:systematic-debugging` → `superpowers:test-driven-development` |
+| Something fails, or differs from what was agreed | `superpowers:systematic-debugging` → `superpowers:test-driven-development` → if it is delicate, `superpowers:requesting-code-review` → `superpowers:receiving-code-review` → `superpowers:verification-before-completion` → close it, as section 6 says |
 | Small change: one behaviour, no design decision | Show the change and its test, and with a yes do it, test first. No design document and no plan |
 | The request changes what was agreed | `alpha` updates the document with the user, then one of the routes above |
+
+Give each skill of the route its own step in your task list, with its name. A step such as "final check"
+does not tell you, hours later, which skill to load.
 
 Asking for a fix is already the yes for that fix, and only for it: if the rest of the same criterion
 also fails, say so and offer it. If the user asks to see a design or a plan, take the first route,
@@ -232,6 +235,30 @@ document cites code that this change left behind.
 **While the closing is pending, push nothing and open no pull request, also when the user asks for it:**
 close first, and wait for any answer that the closing needs. If they already know and prefer not to wait, do
 what they ask.
+
+### Pausing before the front is closed
+
+When the user stops a front that has started, write in `context/` what the next session needs, before you
+answer. What stays only in the chat is lost. It needs no permission. If nothing has been built or decided
+yet, write nothing.
+
+1. **The requirement says what is true today.** When some criteria are met and checked and others are not, it
+   is `parcial`, says what is missing and cites its evidence. When none is met yet, leave its state alone.
+   Only closing makes it `implementado`. Write there what the product does and lacks; the final check, the
+   closing and the commit are work, and go in step 3.
+2. **A decision nobody has taken** goes there too, as an open question: `plan.md` is not published.
+3. **Where to go on** is one line in `plan.md`, under `## En curso` (`## In progress`), before
+   `## Por desarrollar`. Replace the line that the front already had.
+
+   ```markdown
+   - 2026-12-29 · SHOP-RF-005 · `fix/shop-rf-005-stock`, sin commit · hecho: arreglo y revisión · falta: decidir qué pasa sin existencias, `superpowers:verification-before-completion`, cierre y commit
+   ```
+
+   Date, front, branch and whether anything is uncommitted, what is done and what is left, in order. With a
+   plan, give its path and the last task done instead of repeating its tasks.
+
+Run the checker with `--write-index`. Commit the note only where local commits are already authorised. Tell the
+user what you wrote, and that anything uncommitted exists only in this folder.
 
 ## 7. The lines for `AGENTS.md`
 

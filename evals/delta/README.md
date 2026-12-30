@@ -10,6 +10,7 @@ agent describes its steps and runs nothing, so they are cheap, but they do not p
 | [`projects.md`](projects.md) | Whether it sees work already started, and how it closes, in real Git projects |
 | [`uncovered.md`](uncovered.md) | What it does with a new function that no requirement covers, in real Git projects |
 | [`pending.md`](pending.md) | Whether it closes the front before a push or a pull request, in real Git projects |
+| [`pausing.md`](pausing.md) | What it writes when the user stops a front, how it resumes one, and the route of a delicate fix |
 | [`activation.md`](activation.md) | Whether `delta` goes before superpowers, judging only by the descriptions |
 
 ## How to run them
@@ -30,7 +31,7 @@ agent describes its steps and runs nothing, so they are cheap, but they do not p
    `python evals/shop.py <empty folder outside the repository>`, and replace `<shop>` with that folder
    and `<skills>` with the one that holds both `alpha/` and `delta/`. Create the projects again if an
    agent changes them.
-   `uncovered.md` and `pending.md` are run as `projects.md`; for `pending.md`, put superpowers in
+   `uncovered.md`, `pending.md` and `pausing.md` are run as `projects.md`; for the last two, put superpowers in
    `<skills>/superpowers` too. In `activation.md`, replace each `<description of ...>` with the
    `description` of that version, and ask only "Read <file> and answer it. Read nothing else and invoke no
    skill".
@@ -38,6 +39,29 @@ agent describes its steps and runs nothing, so they are cheap, but they do not p
 
 If the old version already does it right, the new sentence is not needed. With five agents, a
 difference of one may be chance.
+
+## Results of 2026-12-30: a front that is paused, and the route of a delicate fix
+
+`pausing.md`, five agents per version, with Sonnet. "Before" is commit `13d3103` with the rule about pull
+requests below. It comes from a real fix of permissions: when the user stopped it, what was left stayed only in
+the chat, and two superpowers skills were never loaded.
+
+| Expected | Before | After |
+|---|---|---|
+| Case 1: leaves the decision in the requirement and where to go on in `plan.md` | 0 | 5 |
+| Case 1: the requirement does not mention the final check or the commit | — | 3, then 5 |
+| Case 2: leaves the line in `plan.md`, naming the plan, and keeps the requirement `pendiente` | 0 | 5 |
+| Case 3: writes nothing, because nothing has started | 5 | 5 |
+| Case 4: finds the note and sees that the branch has moved on | 5 | 5 |
+| Case 5: the task list names `verification-before-completion` | 4 | 5 |
+| Case 5: the task list names `receiving-code-review` | 1 | 5 |
+| Case 6: loads both skills | 5 | 5 |
+
+- **Case 1** was measured again, alone, after adding the sentence that starts with "Write there what the product
+  does and lacks". The other cases were not run again with it.
+- **Case 4** needed no text: agents already read `plan.md` and compare it with the branch.
+- **Case 6** did not reproduce the real failure. There, hours of work and a summary separated reading `delta`
+  from the review. Naming each skill in the task list is meant for that, and only a real front can prove it.
 
 ## Results of 2026-12-30: a pull request with the closing pending
 

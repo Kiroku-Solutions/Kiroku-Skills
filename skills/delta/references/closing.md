@@ -104,6 +104,7 @@ requirement or to `fronts.md`.
 ## 6. Tidy the list and the index
 
 - If the front was a line in `fronts.md`, delete it: Git and the tests keep the history.
+- Delete the line of the front under `## En curso` in `plan.md`, if it was paused.
 - If you found something outside the front, check that it is noted, once:
 
   ```markdown
