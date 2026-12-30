@@ -5,12 +5,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from support import CHECKER, PERSON, VALID_RF_BODY, codes, doc, make_context
 
 from check_context import main
-from context_model import load_context
+from context_model import is_left_out, load_context
 from context_rules import check_metadata
 
 RF = "functional-requirement/RF-001.md"
@@ -192,6 +192,16 @@ class CommandTests(ModelCase):
         result = self.cli(root, PYTHONPATH=str(blocker))
         self.assertEqual(result.returncode, 2)
         self.assertIn(b"pip install pyyaml", result.stderr)
+
+
+class LeftOutTests(unittest.TestCase):
+    def test_working_and_hidden_paths_are_left_out(self):
+        for rel in ("plan.md", "fronts.md", "index.md", "superpowers/a.md", ".a/b.md", "a/.b.md"):
+            with self.subTest(rel):
+                self.assertTrue(is_left_out(PurePosixPath(rel)))
+        for rel in ("adr/ADR-001.md", "adr/plan.md", "a/superpowers/b.md"):
+            with self.subTest(rel):
+                self.assertFalse(is_left_out(PurePosixPath(rel)))
 
 
 if __name__ == "__main__":

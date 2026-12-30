@@ -2,22 +2,26 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
-from contextlib import contextmanager
+import time
 from pathlib import Path, PurePosixPath
 from typing import Iterator
 
 import yaml
 
-from context_model import (ASSETS, IGNORED_FOLDERS, WORKING_FILES, Context, Finding, load_context,
-                           read_text)
+from context_model import ASSETS, Context, Finding, is_left_out, load_context, read_text
 from context_rules import redact, run_rules
 
 # A checkout that runs none of the project's code and keeps the files as Git has them.
-_PLAIN = ("-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-c", "core.fsmonitor=false")
+_PLAIN = ("-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-c", "core.fsmonitor=false",
+          "-c", "core.sparseCheckout=false")
+# Windows keeps a file locked for a moment after a program closes it.
+_WAITS = (0.1, 0.3, 0.6)
 
 
 class PublicationError(Exception):
@@ -56,23 +60,35 @@ def _prefix(project_root: Path) -> str:
 
 def _discard(project_root: Path, copy: Path) -> None:
     remove = (*_PLAIN, "worktree", "remove", "--force", "--force", str(copy))
-    _run(project_root, *remove)
+    with contextlib.suppress(PublicationError):
+        _run(project_root, *remove)
     shutil.rmtree(copy.parent, ignore_errors=True)
+    for wait in _WAITS:
+        if not copy.parent.exists():
+            break
+        time.sleep(wait)
+        shutil.rmtree(copy.parent, ignore_errors=True)
+    if copy.parent.exists():  # Said, not raised: it would hide what stopped the publication.
+        print(f"The temporary copy could not be removed: {copy.parent}", file=sys.stderr)
     # If Git refused a half-made copy, it drops the registration now that the folder is gone.
     # Never `worktree prune`: it would also drop registrations that are not ours.
-    _run(project_root, *remove)
+    with contextlib.suppress(PublicationError):
+        _run(project_root, *remove)
 
 
-@contextmanager
+@contextlib.contextmanager
 def checkout(project_root: Path, commit: str) -> Iterator[Path]:
     """Extract the commit to a temporary folder and give the project's root inside it."""
     prefix = _prefix(project_root)
-    temp = Path(tempfile.mkdtemp(prefix="alpha-publish-"))
-    copy = temp / "copy"
+    temp = Path(tempfile.mkdtemp(prefix="ap-"))
+    copy = temp / "c"  # Short, for the path limit of Windows.
     try:
-        no_hooks = f"core.hooksPath={temp / 'no-hooks'}"
-        _git(project_root, *_PLAIN, "-c", no_hooks, "worktree", "add", "--detach", str(copy),
+        plain = (*_PLAIN, "-c", f"core.hooksPath={temp / 'no-hooks'}")
+        # Hooks set in the configuration ignore hooksPath and run when `worktree add` checks
+        # out, so the files are written afterwards.
+        _git(project_root, *plain, "worktree", "add", "--no-checkout", "--detach", str(copy),
              commit)
+        _git(copy, *plain, "reset", "--hard", "--quiet", "--no-recurse-submodules")
         yield copy / prefix
     finally:
         _discard(project_root, copy)
@@ -80,9 +96,7 @@ def checkout(project_root: Path, commit: str) -> Iterator[Path]:
 
 def _is_document(path: str) -> bool:
     """Whether load_context would read this path, relative to context/."""
-    parts = PurePosixPath(path).parts
-    return (path.lower().endswith(".md") and path not in WORKING_FILES
-            and parts[0] not in IGNORED_FOLDERS and not any(p.startswith(".") for p in parts))
+    return path.lower().endswith(".md") and not is_left_out(PurePosixPath(path))
 
 
 def _known(project_root: Path, commit: str) -> bool:
@@ -95,7 +109,8 @@ def commits_by_path(project_root: Path, base: str | None, commit: str) -> dict[s
     folder = f"{_prefix(project_root)}context/"
     revisions = f"{base}..{commit}" if base and _known(project_root, base) else commit
     # -c lists what a merge changed itself; --full-history keeps the branches it discarded.
-    output = _git(project_root, "log", "-z", "-c", "--name-status", "--no-renames", "--root",
+    output = _git(project_root, "log", "-z", "-c", "--name-status", "--no-renames", "--no-relative",
+                  "--root",
                   "--full-history", "--no-show-signature", "--encoding=UTF-8",
                   "--format=%x01%H%x00%an%x00%aI", revisions, "--", "context")
     tokens = iter(output.decode("utf-8", errors="replace").split("\0"))
@@ -111,7 +126,20 @@ def commits_by_path(project_root: Path, base: str | None, commit: str) -> dict[s
     return changes
 
 
+def _reject_links(project_root: Path, commit: str) -> None:
+    """A link is checked through to its target, but Git holds only the target's name."""
+    listed = _git(project_root, "ls-tree", "-r", "-z", commit, "--", "context")
+    for entry in listed.decode("utf-8", errors="replace").split("\0"):
+        details, _, path = entry.partition("\t")
+        rel = path.removeprefix("context/")
+        if details.startswith("120000") and (
+                path in ("context", "context/vocabulary.yaml") or _is_document(rel)):
+            raise PublicationError(f"{path} is a symbolic link in commit {commit[:7]}; "
+                                   "put the file itself there.")
+
+
 def _check(project_root: Path, commit: str) -> tuple[Context, list[Finding]]:
+    _reject_links(project_root, commit)
     folder = project_root / "context"
     if not folder.is_dir():
         raise PublicationError(f"Commit {commit[:7]} has no context/ folder.")
@@ -119,8 +147,8 @@ def _check(project_root: Path, commit: str) -> tuple[Context, list[Finding]]:
     findings = run_rules(context, project_root)
     errors = sum(f.level == "error" for f in findings)
     if errors:
-        raise PublicationError(f"The context of commit {commit[:7]} has {errors} errors.",
-                               findings)
+        raise PublicationError(f"The context of commit {commit[:7]} has {errors} "
+                               f"error{'s' if errors > 1 else ''}.", findings)
     if not context.documents:
         raise PublicationError(f"Commit {commit[:7]} has no documents in context/.", findings)
     return context, findings
@@ -144,7 +172,11 @@ def build(project_root: Path, commit: str, branch: str, base: str | None,
     commit = _line(project_root, "rev-parse", "--verify", "--end-of-options",
                    f"{commit}^{{commit}}")
     with checkout(project_root, commit) as copy:
-        context, findings = _check(copy, commit)
+        try:
+            context, findings = _check(copy, commit)
+        except OSError as error:
+            raise PublicationError(f"The copy of commit {commit[:7]} cannot be read (a path may "
+                                   f"be too long): {error}") from None
     return {
         "commit": commit,
         "branch": branch,

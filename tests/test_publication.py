@@ -1,3 +1,6 @@
+import contextlib
+import io
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -120,6 +123,14 @@ class PayloadTests(PublicationCase):
         self.assertEqual(payload["staleDocuments"], [])
         self.assertEqual([c["commit"] for c in payload["changes"][RF]], [commit])
 
+    def test_sparse_checkout_does_not_hide_documents(self):
+        commit = self.context({RF: doc(), ADR: doc("adr")})
+        git(self.root, "sparse-checkout", "set", "--no-cone", "/*", f"!/context/{ADR}")
+        self.assertFalse((self.root / "context" / ADR).exists())
+        payload = self.build(commit)
+        self.assertEqual([d["path"] for d in payload["documents"]], [ADR, RF])
+        self.assertEqual(git(self.root, "config", "core.sparseCheckout"), "true")
+
     def test_accents_and_spaces_in_paths(self):
         rel = "functional-requirement/RF-001 recuperación de año.md"
         commit = self.context({rel: doc()}, "mi app ñ/")
@@ -181,6 +192,35 @@ class CheckTests(PublicationCase):
         self.assertIn("fatal", str(error))
 
 
+    def test_one_error_is_singular(self):
+        error = self.fails(self.context({RF: doc(drop=("title",))}))
+        self.assertIn("has 1 error.", str(error))
+
+    def link(self, path):
+        """Commit a symbolic link without needing the file system to support them."""
+        (self.tmp / "target").write_text("elsewhere.md", encoding="utf-8")
+        blob = git(self.root, "hash-object", "-w", str(self.tmp / "target"))
+        git(self.root, "update-index", "--add", "--cacheinfo", f"120000,{blob},{path}")
+        git(self.root, "commit", "-q", "-m", "link")
+        return git(self.root, "rev-parse", "HEAD")
+
+    def test_symbolic_links_are_rejected(self):
+        for path in (f"context/{ADR}", "context/vocabulary.yaml"):
+            with self.subTest(path):
+                self.context()
+                git(self.root, "rm", "-q", "--cached", "--ignore-unmatch", path)
+                (self.root / path).unlink(missing_ok=True)
+                error = self.fails(self.link(path))
+                self.assertIn(f"{path} is a symbolic link", str(error))
+
+    def test_unreadable_copy_is_reported_without_traceback(self):
+        commit = self.context()
+        failure = OSError(36, "File name too long", "somewhere")
+        with mock.patch("publication.load_context", side_effect=failure):
+            error = self.fails(commit)
+        self.assertIn("File name too long", str(error))
+
+
 class HistoryTests(PublicationCase):
     def test_commits_since_the_base_with_their_authors(self):
         base = self.context({RF: doc(), ADR: doc("adr")})
@@ -214,6 +254,11 @@ class HistoryTests(PublicationCase):
         commit = self.commit()
         self.assertEqual(set(commits_by_path(self.root, base, commit)), {RF, renamed})
 
+    def test_relative_diffs_do_not_change_the_paths(self):
+        commit = self.context(folder="apps/web/")
+        git(self.root, "config", "diff.relative", "true")
+        self.assertEqual(list(commits_by_path(self.root / "apps" / "web", None, commit)), [RF])
+
     def test_merge_resolution_is_attributed(self):
         base = self.context()
         git(self.root, "checkout", "-q", "-b", "side")
@@ -241,6 +286,28 @@ class CheckoutTests(PublicationCase):
                         raise interruption
                 self.assert_nothing_left()
 
+    def test_the_copy_has_short_names(self):
+        with checkout(self.root, self.context()) as copy:
+            self.assertEqual(copy.name, "c")
+            self.assertTrue(copy.parent.name.startswith("ap-"))
+
+    def test_copy_without_its_git_file_is_still_forgotten(self):
+        with checkout(self.root, self.context()) as copy:
+            (copy / ".git").unlink()
+        self.assert_nothing_left()
+
+    def test_folder_that_stays_is_reported_without_hiding_the_error(self):
+        commit = self.context()
+        errors = io.StringIO()
+        with mock.patch("shutil.rmtree"), mock.patch("time.sleep") as sleep:
+            with contextlib.redirect_stderr(errors), self.assertRaises(KeyError):
+                with checkout(self.root, commit) as copy:
+                    raise KeyError("original")
+        self.assertLess(sum(call.args[0] for call in sleep.call_args_list), 2)
+        self.assertEqual(len(errors.getvalue().splitlines()), 1)
+        self.assertIn(str(copy.parent), errors.getvalue())
+        shutil.rmtree(copy.parent)
+
     def test_failed_checkout_leaves_nothing(self):
         commit = self.commit({".gitattributes": "*.bin filter=broken\n", "a.bin": "x\n"})
         git(self.root, "config", "filter.broken.smudge", "false")
@@ -258,6 +325,26 @@ class CheckoutTests(PublicationCase):
         with checkout(self.root, commit):
             pass
         self.assertEqual(git(self.root, "worktree", "list", "--porcelain").count("worktree "), 2)
+
+    def test_removal_without_git_does_not_hide_the_error(self):
+        commit = self.context()
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(KeyError):
+            with checkout(self.root, commit):
+                gone = mock.patch("subprocess.run", side_effect=FileNotFoundError)
+                gone.start()
+                self.addCleanup(gone.stop)
+                raise KeyError("original")
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_hooks_set_in_the_configuration_do_not_run(self):
+        # Git versions without these hooks ignore the settings, so there it proves nothing.
+        commit = self.context()
+        marker = self.tmp / "hook-ran"
+        git(self.root, "config", "hook.mark.command", f"echo ran > '{marker.as_posix()}'")
+        git(self.root, "config", "hook.mark.event", "post-checkout")
+        with checkout(self.root, commit):
+            pass
+        self.assertFalse(marker.exists())
 
     def test_hooks_do_not_run(self):
         commit = self.context()
