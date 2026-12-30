@@ -237,6 +237,22 @@ class CheckTests(PublicationCase):
                 error = self.fails(self.link(path))
                 self.assertIn(f"{path} is a symbolic link", str(error))
 
+    def test_context_that_is_a_link_is_named(self):
+        self.context()
+        git(self.root, "rm", "-q", "-r", "--cached", "context")
+        self.assertIn("context is a symbolic link", str(self.fails(self.link("context"))))
+
+    def test_submodules_in_the_context_are_rejected(self):
+        for path in ("context/shared", "context"):
+            with self.subTest(path):
+                commit = self.context()
+                if path == "context":
+                    git(self.root, "rm", "-q", "-r", "--cached", path)
+                git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{commit},{path}")
+                git(self.root, "commit", "-q", "-m", "submodule")
+                error = self.fails(git(self.root, "rev-parse", "HEAD"))
+                self.assertIn(f"{path} is a Git submodule", str(error))
+
     def test_project_folder_missing_from_the_commit(self):
         old = self.context()
         self.context(folder="apps/web/")

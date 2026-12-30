@@ -266,11 +266,11 @@ class PublishTests(CommandCase):
             self.assertEqual(main([str(self.root), "--branch", "main"]), 0)
         checking, sending = errors.getvalue().splitlines()
         self.assertEqual(checking, f"Checking commit {self.first[:7]} of `main`...")
-        self.assertTrue(sending.startswith("Sending 1 document; the first time may take minutes"),
+        self.assertTrue(sending.startswith("Preparing to send 1 document; the first time may take minutes"),
                         sending)
         output = self.publish("--dry-run")[1]
         self.assertIn("Checking commit", output)
-        self.assertNotIn("Sending", output)
+        self.assertNotIn("Preparing to send", output)
 
     def test_nothing_of_the_users_repository_changes(self):
         other = self.tmp / "other"
@@ -844,7 +844,7 @@ class RefusalTests(AnswerCase):
                 code, output = self.publish()
                 self.assertEqual(code, 2, output)
                 said = [line for line in output.splitlines()
-                        if not line.startswith(("Checking", "Sending"))]
+                        if not line.startswith(("Checking", "Preparing to send"))]
                 self.assertEqual(len(said), 1, output)
                 self.assertIn(self.server.url, said[0])
 

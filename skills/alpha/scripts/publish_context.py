@@ -398,8 +398,8 @@ def _publish(args: argparse.Namespace, console: Console) -> int:
             _describe(console, body, state, project)
             return 0
         count = len(body["documents"])
-        console.warn(f"Sending {count} document{'s' if count != 1 else ''}; the first time may "
-                     "take minutes, while Gakusha prepares its search...")
+        console.warn(f"Preparing to send {count} document{'s' if count != 1 else ''}; the first "
+                     "time may take minutes, while Gakusha prepares its search...")
         console.sent = True
         try:
             answer = client.publish(project, body)

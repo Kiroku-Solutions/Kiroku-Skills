@@ -159,7 +159,7 @@ def _documents(modes: dict[str, str], commit: str) -> set[str]:
     documents: set[str] = set()
     seen: dict[str, str] = {}
     for path, mode in modes.items():
-        if not path.startswith("context/"):
+        if path != "context" and not path.startswith("context/"):
             continue
         rel = path.removeprefix("context/")
         # Windows and macOS keep only one of the two files, and the other would be retired.
@@ -173,6 +173,9 @@ def _documents(modes: dict[str, str], commit: str) -> set[str]:
         if mode == _LINK and not is_left_out(PurePosixPath(rel)):
             raise PublicationError(f"{path} is a symbolic link in commit {commit[:7]}; "
                                    "put the file itself there.")
+        if mode == _SUBMODULE and not is_left_out(PurePosixPath(rel)):
+            raise PublicationError(f"{path} is a Git submodule in commit {commit[:7]}, which does "
+                                   "not hold its files. Put the files themselves there.")
         if is_document(rel):
             documents.add(rel)
             try:
