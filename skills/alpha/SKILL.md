@@ -73,9 +73,9 @@ documents or `plan.md` already answer; a question the user chose to leave open i
 **Record.** Update or create only the documents that the detail affects, without walking the
 levels. If it contradicts a document, show both and ask which one holds.
 
-The requirement of a new function that `delta` is about to build is recorded this way, at any level: read
-`references/level-3-module.md` for its form and write only that one. Leave `level` in `plan.md` as it is;
-the rest of the module is still to be defined.
+What `delta` sends, a new function or a condition that a fix uncovered, is defined this way, at any level:
+follow "One requirement for `delta`" in `references/level-3-module.md`, and only that. Leave `level` in
+`plan.md` as it is; the rest of the module is still to be defined.
 
 ## 3. Walk the levels
 

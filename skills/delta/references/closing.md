@@ -43,6 +43,9 @@ of it, or the person in the criterion cannot see the result yet because its scre
 write "partly" and what is missing. It does not count as met. A criterion you could not check is
 "not checked".
 
+A limit you would tell the user about, and that can break a criterion, makes it "partly": write it in the
+requirement, not only in the message.
+
 **A non-functional requirement** has no list of criteria: it is closed by the criterion agreed with
 the user, written under "Cómo se comprueba" ("How it is checked"). Run that check in the agreed
 conditions and put the figure you got in the table, next to the one in "Medida" ("Measure"). If no

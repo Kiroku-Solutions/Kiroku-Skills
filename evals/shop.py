@@ -139,6 +139,16 @@ FIXED_REFUND = {
     "shop/balance.py": "def balance(order):\n    return order.paid - order.refunded\n",
     "tests/test_refunds.py": "# A retry with the same key pays once.\n"}
 
+# Two servers cannot pay twice here, but a payment that fails is never retried.
+CLAIMED_REFUND = {
+    "shop/refunds.py": "def refund(order, amount, key):\n"
+                       "    # The database accepts each key once, also from two servers at the same time.\n"
+                       "    if not order.claim(key):\n        return\n    order.pay_back(amount, key)\n",
+    "tests/test_refunds.py": "# A retry with the same key pays once. Two at the same time pay once.\n"}
+FIXED_BALANCE = {
+    "shop/balance.py": "def balance(order):\n    return order.paid - sum(order.refunds)\n",
+    "tests/test_balance.py": "# With no refunds, one and several, the balance is what was paid minus what was given back.\n"}
+
 FIXED_SEARCH = {
     "shop/search.py": "def search(products, name):\n    return [p for p in products if name.lower() in p.name.lower()]\n",
     "tests/test_search.py": "# Searching for SOAP finds Soap.\n"}
@@ -330,6 +340,8 @@ def main() -> None:
     write(project(root / "noted", {**context(), **NOTED, **agents}), FIXED_LABEL)
     write(project(root / "search", {**context(), **agents}), FIXED_SEARCH)
     write(project(root / "refund", {**context(), **agents}), FIXED_REFUND)
+    write(project(root / "claimed", {**context(), **agents}), CLAIMED_REFUND)
+    write(project(root / "balance", {**context(), **agents}), FIXED_BALANCE)
 
     project(root / "system", {**system(), **agents})
     write(project(root / "repeat", {**system(), **agents}), REPEATED)

@@ -40,6 +40,10 @@ before the next round. Five can be reviewed with attention; twenty are approved 
   to level 2.
 - **Criteria** that check the general rule: situation, action and observable result. Two or three
   are usually enough; the particular cases go in the stories.
+- **Conditions**, only when it moves money, grants permissions or changes stored data. Ask what must still
+  hold when: it arrives twice; two arrive at once, also at different processes or servers; it fails
+  halfway. Skip what the documents or the code answer, ask it in the user's words and recommend an
+  answer. Each answer becomes a criterion; what the user does not know, an open question.
 - **State:** `implementado` with the code or test that proves it in `sources`; `parcial` when it
   does only a part, saying which is missing; `pendiente` when there is nothing.
   Code that breaks one of the criteria makes it `parcial` too, even if the rest works.
@@ -51,6 +55,27 @@ criterion to match it or assume a defect: show the difference and ask which one 
 
 When the user has not said what should happen in a situation, propose the behaviour and ask. A
 criterion you made up looks exactly like an agreed one once it is written.
+
+## One requirement for `delta`
+
+`delta` sends you here when no requirement covers a new function, or when a fix uncovers a condition that
+nobody settled. Define only that, without walking the levels.
+
+**A new function.** Say that no requirement covers it, and propose one in a single message, for the user
+to correct:
+
+1. title, module and priority; if no module is agreed yet, propose the one it belongs to;
+2. what it must do, in one or two sentences;
+3. two or three criteria: situation, action and result. If a design was already proposed or approved,
+   take them from it;
+4. the conditions, as "The detail" says, when it needs them;
+5. the quality requirements and limits that affect it, by name and identifier. Propose a new quality
+   only when the request brings a demand that the whole system must meet.
+
+With a yes, write it as `pendiente` and go back to `delta`.
+
+**A condition in a fix.** Ask about it as "The detail" says, add the answer to the requirement as a
+criterion, and go back to `delta`.
 
 ## Additional documents
 

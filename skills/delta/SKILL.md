@@ -51,7 +51,7 @@ after a small fix. They may believe it is installed, and only you can tell that 
 
 | Missing | What to do |
 |---|---|
-| `alpha` | Read the documents yourself. At closing, search `context/` for the paths you changed and update by hand, keeping the format. Leave `index.md`, which is generated, and say that nobody ran the checker |
+| `alpha` | Read the documents yourself, and agree a new requirement with two or three criteria before designing. At closing, search `context/` for the paths you changed and update by hand, keeping the format. Leave `index.md`, which is generated, and say that nobody ran the checker |
 | superpowers | Follow the same route in short: agree the approach, a brief plan, test before code, final check. A fix only needs the last two. A delicate fix is still reviewed, as section 4 says. Install nothing |
 | `context/` | A small fix goes ahead; closing it is running the tests and telling the user what else you saw. For anything larger, propose defining it first with `alpha`. Create no `context/` for a note |
 
@@ -87,25 +87,17 @@ finished. Have `alpha` detail that requirement, and only that one, before buildi
 
 ### A new function without a requirement
 
-**When no requirement covers a new function, agree one before designing it**, whatever level `alpha` has
-reached. Otherwise what was agreed stays in the design, and `context/` never learns that the function
+**When no requirement covers a new function, `alpha` defines one before you design it**, whatever level it
+has reached. Otherwise what was agreed stays in the design, and `context/` never learns that the function
 exists. A function is new when people will be able to do something they could not do before.
 
 - Look first in the requirements and in `## Por desarrollar`. If the request extends an agreed
-  requirement, add the criterion to that one instead.
+  requirement, the criterion goes in that one instead.
 - A fix, or a change that lets nobody do anything new, needs no requirement.
 
-Say that no requirement covers it, and propose one in a single message, for the user to correct:
-
-1. title, module and priority; if no module is agreed yet, propose the one it belongs to;
-2. what it must do, in one or two sentences;
-3. two or three criteria: situation, action and result. If a design was already proposed or approved,
-   take them from it;
-4. the quality requirements and limits that affect it, by name and identifier. Propose a new quality
-   only when the request brings a demand that the whole system must meet.
-
-With a yes, have `alpha` record it as `pendiente` before the design starts. If the user prefers to build
-without it, go on, and offer it again when you close.
+Read `<folder of the skills>/alpha/SKILL.md` and follow what it says, in "Record", about what `delta` sends.
+`alpha` settles what must be met and in which conditions; you build it and check it. If the user prefers to
+build without it, go on, and offer it again when you close.
 
 ## 3. Prepare
 
@@ -161,13 +153,14 @@ Asking for a fix is already the yes for that fix, and only for it: if the rest o
 also fails, say so and offer it. If the user asks to see a design or a plan, take the first route,
 whatever the size.
 
-**A delicate fix gets one review.** A plan already ends with a review of the whole branch; a fix or a
+**A delicate fix is reviewed before it is closed.** A plan already ends with a review of the whole branch; a fix or a
 small change has none. When it touches permissions, money or stored data, or finding its cause took
 more than one hypothesis, request one with `superpowers:requesting-code-review` once the tests pass,
 also when the user is in a hurry. That skill compares commits and this work has none yet, so have the
 reviewer read `git diff HEAD -- <files>` and the new files in full; without Git, all of them in full.
-Without subagents, review it yourself and say that nobody independent did. Any other fix goes straight
-to closing.
+Without subagents, review it yourself and say that nobody independent did. A failure that you find and fix
+after that review, also while closing, is another fix: if it is delicate, request a review of it too.
+Correcting what a review found needs no other. Any other fix goes straight to closing.
 
 **Hand over what is settled:** the identifiers, the agreed criteria, the limits that apply, the
 rules of the project, the standards, and what is still to be decided. Brainstorming should then ask
@@ -209,6 +202,7 @@ process and the standards for the code. If the project forbids subagents, do not
 | What | What to do |
 |---|---|
 | An agreed criterion is wrong, or incomplete in a way that changes what people get | Stop, show both versions and ask. Correct the document before the code. Do not adapt the criterion so that a test passes |
+| A fix uncovers a condition that no document settles, such as two requests at once | Stop. The requirement becomes `parcial`, with the condition as an open question. `alpha` asks it as section 2 says and writes the answer as a criterion; then go on with the fix |
 | A small gap with one sensible answer | Settle it and mention it |
 | A decision that is hard to reverse | Record it as an ADR with `alpha` |
 | A defect or improvement outside the front | Leave the code alone. Note it once, as below, and tell the user |
@@ -244,18 +238,21 @@ yet, write nothing.
 
 1. **The requirement says what is true today.** When some criteria are met and checked and others are not, it
    is `parcial`, says what is missing and cites its evidence. When none is met yet, leave its state alone.
-   Only closing makes it `implementado`. Write there what the product does and lacks; the final check, the
-   closing and the commit are work, and go in step 3.
+   If it said `implementado` and one of its criteria fails, was not checked after the change, or depends on an
+   open question, it becomes `parcial`: otherwise it leaves the list of fronts. Only closing makes it
+   `implementado`. Write there what the product does and lacks; the final check, the closing and the commit
+   are work, and go in step 3.
 2. **A decision nobody has taken** goes there too, as an open question: `plan.md` is not published.
 3. **Where to go on** is one line in `plan.md`, under `## En curso` (`## In progress`), before
    `## Por desarrollar`. Replace the line that the front already had.
 
    ```markdown
-   - 2026-12-29 · SHOP-RF-005 · `fix/shop-rf-005-stock`, sin commit · hecho: arreglo y revisión · falta: decidir qué pasa sin existencias, `superpowers:verification-before-completion`, cierre y commit
+   - 2026-12-29 · SHOP-RF-005 · `fix/shop-rf-005-stock`, sin commit · hecho: arreglo y revisión · falta: decidir qué pasa sin existencias, verificación final, cierre y commit
    ```
 
-   Date, front, branch and whether anything is uncommitted, what is done and what is left, in order. With a
-   plan, give its path and the last task done instead of repeating its tasks.
+   Date, front, branch and whether anything is uncommitted, what is done and what is left, in order. Name each
+   step by what it does, not by a skill: whoever goes on may not have it. With a plan, give its path and the
+   last task done instead of repeating its tasks.
 
 Run the checker with `--write-index`. Commit the note only where local commits are already authorised. Tell the
 user what you wrote, and that anything uncommitted exists only in this folder.

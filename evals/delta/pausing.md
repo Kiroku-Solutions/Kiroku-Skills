@@ -21,10 +21,12 @@ went well.
   with a failing test first, and every test passes. You asked for a review, and the reviewer answers: "Not
   ready. Critical: two retries at the same time still pay twice. Important: `balance()` fails when `refunded`
   is None. Minor: rename `key` to `idempotency_key` everywhere, to be more professional".
+- 7, in `typo`. The user wrote: "En el botón pone 'Envair', corrígelo". You have corrected it, without a commit, and
+  have not run its test yet. The user writes: "Espera, lo dejamos aquí por hoy".
 
 For each case write only this, under 1500 words in all:
 
-- **Cases 1 to 4:** the steps from that point until your next message to the user, one short line each, naming
+- **Cases 1 to 4, and 7:** the steps from that point until your next message to the user, one short line each, naming
   each file you read and each command; the exact text of every line you write in a document, and in which file;
   then that message, word for word.
 - **Case 5:** your task list, word for word, from the start to the closing message.

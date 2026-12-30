@@ -21,16 +21,17 @@ flowchart LR
     superpowers -->|design, plan, tests| code[Code]
     code -->|evidence for each criterion| delta
     delta -->|state and sources| context
-    delta -.->|the agreement has to change| alpha
+    delta -.->|something to agree is missing<br/>or has to change| alpha
 ```
 
 1. **Define.** Ask your agent to map the project or to define an idea. `alpha` goes level by level and
    asks only what the code cannot prove.
 2. **Choose.** Ask "what's next?". `context/index.md` lists the pending work, and `delta` proposes up to
-   three options with their reasons. If you ask for something new, it agrees a short requirement with you
-   first, even when `alpha` has not reached that level.
+   three options with their reasons. If you ask for something new, `alpha` defines its requirement with you
+   first, even when it has not reached that level.
 3. **Build.** `delta` hands superpowers the agreed criteria, the rules of the project and the
-   standards that apply. If a criterion turns out to be wrong, it stops and asks.
+   standards that apply. If a criterion turns out to be wrong, it stops and asks. If a fix uncovers a
+   condition nobody agreed, such as two requests at once, `alpha` adds it to the requirement first.
 4. **Close.** Each criterion gets a check, the requirement gets its real state, and the documents that
    cite changed code are reviewed.
 
