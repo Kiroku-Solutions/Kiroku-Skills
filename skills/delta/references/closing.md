@@ -1,7 +1,22 @@
 # Closing a front
 
-Follow the steps in order. States and sources are facts you have checked, so change them without
-asking and say so. Anything that changes the **meaning** of a document needs the user's yes.
+States and sources are facts you have checked, so change them without asking and say so. Anything that
+changes the **meaning** of a document needs the user's yes.
+
+## The short way out
+
+For a change that touches nothing a criterion covers, such as a typo, a colour or a comment. A fix that
+makes a criterion true again, and any delicate fix, follow the numbered steps.
+
+1. Run the test of the change. If it has none, say how you checked it.
+2. Search `context/` for the path of each file you touched, for the old text or value, and for what you
+   changed by its name.
+3. If the change was a line in `fronts.md`, delete it and run the checker with `--write-index`. This is
+   the only case that needs the checker.
+4. If everything the documents say is still true, stop here: say what changed and offer the commit.
+   Leave out the table, the states and the sources.
+
+If a document is no longer true, follow the numbered steps, in order, as for any other change.
 
 ## 1. Check every criterion
 

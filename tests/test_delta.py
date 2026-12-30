@@ -9,7 +9,7 @@ SKILL = ALPHA.parent / "delta"
 # The superpowers skills the design relies on. Any other name would point nowhere.
 SUPERPOWERS = {"brainstorming", "writing-plans", "executing-plans", "subagent-driven-development",
                "systematic-debugging", "test-driven-development", "verification-before-completion",
-               "finishing-a-development-branch"}
+               "finishing-a-development-branch", "requesting-code-review"}
 PLAN_RULES = """\
 - Agreed criteria come from `<context>/index.md`. If one turns out to be wrong or incomplete, STOP
   and ask the user. This overrides "rulings, not stalls": do not settle it in the ledger.
@@ -22,6 +22,12 @@ class DeltaTests(unittest.TestCase):
     def setUp(self):
         self.text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
         self.closing = (SKILL / "references/closing.md").read_text(encoding="utf-8")
+
+    def assertSays(self, text, sentences):
+        # Whole instructions: a fragment would survive a change of its meaning.
+        for sentence in sentences:
+            with self.subTest(sentence):
+                self.assertIn(sentence, text)
 
     def test_frontmatter(self):
         meta = yaml.safe_load(self.text.split("---\n")[1])
@@ -94,6 +100,78 @@ class DeltaTests(unittest.TestCase):
         commits = " ".join(self.text.split("**Commits.**")[1].split("**Who wins:**")[0].split())
         self.assertIn("leave the design and the plan uncommitted until the execution is approved",
                       commits)
+
+    def test_the_look_is_reused_or_recorded_in_the_context(self):
+        standards = " ".join(self.text.split("### Standards")[1].split("## 4. ")[0].split())
+        self.assertIn("**Reuse the look the code already has**", standards)
+        self.assertIn("record it in `context/` with `alpha`, not in files of the standard's own",
+                      standards)
+        # Only installed skills count, so naming one would point nowhere for most people.
+        self.assertNotIn("ui-ux-pro-max", self.text + self.closing)
+
+    def test_a_delicate_fix_is_reviewed_before_closing(self):
+        build = " ".join(self.text.split("## 4. ")[1].split("## 5. ")[0].split())
+        close = " ".join(self.text.split("## 6. ")[1].split("## 7. ")[0].split())
+        for text in ("permissions, money or stored data", "more than one hypothesis",
+                     "`superpowers:requesting-code-review`", "`git diff HEAD -- <files>`",
+                     "Any other fix goes straight to closing"):
+            with self.subTest(text):
+                self.assertIn(text, build)
+        self.assertIn("after its review, if it needs one, and "
+                      "`superpowers:verification-before-completion`", close)
+
+    def test_a_change_that_alters_nothing_closes_short(self):
+        self.assertLess(self.closing.index("## The short way out"), self.closing.index("## 1. "))
+        short = " ".join(self.closing.split("## The short way out")[1].split("## 1. ")[0].split())
+        self.assertSays(short, (
+            "For a change that touches nothing a criterion covers, such as a typo, a colour or a comment.",
+            "A fix that makes a criterion true again, and any delicate fix, follow the numbered steps.",
+            "Run the test of the change. If it has none, say how you checked it.",
+            "Search `context/` for the path of each file you touched, for the old text or value, and for what "
+            "you changed by its name.",
+            "If the change was a line in `fronts.md`, delete it and run the checker with `--write-index`.",
+            "If everything the documents say is still true, stop here: say what changed and offer the commit. "
+            "Leave out the table, the states and the sources.",
+            "If a document is no longer true, follow the numbered steps"))
+
+    def test_a_delicate_fix_is_reviewed_without_superpowers(self):
+        row = next(line for line in self.text.splitlines() if line.startswith("| superpowers |"))
+        self.assertIn("A delicate fix is still reviewed, as section 4 says.", row)
+
+    def test_work_already_started_is_a_warning(self):
+        choose = " ".join(self.text.split("## 2. ")[1].split("## 3. ")[0].split())
+        commits = " ".join(self.text.split("**Commits.**")[1].split("**Who wins:**")[0].split())
+        outside = " ".join(self.text.split("## 7. ")[1].split("## 8. ")[0].split())
+        self.assertSays(choose, (
+            "**Look first for work already started**, also when the user named the front",
+            "If there is a remote, run `git fetch` first; if it fails, go on and say that you could not check it.",
+            "`git worktree list`", "`git branch -a --no-merged <main>`",
+            "carries its identifier, in the name or in the message of a commit", "clearly deals with the same thing",
+            "Say which branch it is and the date of its last commit, and ask whether to go on there or choose "
+            "another front.",
+            "It is a warning, not a lock", "If it is the branch you are on, go on without asking.",
+            "If there is none, do not mention it.",
+            "Without Git or without commits, skip all this."))
+        self.assertSays(commits, (
+            "Its name follows the project's custom and includes the identifier",
+            "If a tool chooses the name, put the identifier in the message of the first commit."))
+        self.assertIn("leave identifiers out of the code, the tests, the branches and the commits", outside)
+
+    def test_the_agents_lines_are_written_only_when_they_should(self):
+        alpha = (ALPHA / "SKILL.md").read_text(encoding="utf-8").split("### The lines for `AGENTS.md`")[1]
+        alpha = " ".join(alpha.split("## 6. ")[0].split())
+        delta = " ".join(self.text.split("## 7. ")[1].split("## 8. ")[0].split())
+        for text in (alpha, delta):
+            self.assertSays(text, (
+                "it only after a yes",
+                "Do not offer it when `plan.md` says that there is no block",
+                "If `AGENTS.md` says that a tool generated it, do not write there: the next update would erase "
+                "the block. Say so once instead of offering it.",
+                "If the user declines, or a tool generates the file, add it to `plan.md` under what was agreed, "
+                "so that nobody asks again: `- [x] Sin bloque en AGENTS.md (2026-12-29)`, or in English "
+                "`- [x] No block in AGENTS.md (2026-12-29)`.",
+                "If `context/` is not in Git, say that both must go in the same commit."))
+        self.assertIn("Leave it out of the questions you ask again when they go unanswered.", alpha)
 
     def test_only_known_superpowers_skills(self):
         named = set(re.findall(r"superpowers:([\w-]+)", self.text + self.closing))
