@@ -1,0 +1,227 @@
+"""Create the sample projects of the behaviour cases, one Git repository per case.
+
+    python evals/shop.py <empty folder outside the repository>
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CHECKER = ROOT / "skills" / "alpha" / "scripts" / "check_context.py"
+
+VOCABULARY = """\
+project: shop
+prefix: SHOP
+language: es
+modules: [pedidos, ventas]
+topics:
+  - name: general
+    description: Lo que afecta a todo el sistema
+  - name: pedidos
+    description: Compra, envío y seguimiento
+    synonyms: [compras]
+  - name: ventas
+    description: Lo que se vende y cuándo
+    synonyms: [ingresos]
+stacks: [python]
+"""
+
+PLAN = """\
+---
+level: {level}
+module:
+state: in-progress
+not_applicable: {{}}
+---
+# Plan de trabajo
+
+## Acordado
+
+- [x] Alcance de la tienda
+{agreed}
+## Por desarrollar
+
+## Incoherencias
+
+## Por confirmar
+
+## Preguntas abiertas
+"""
+
+HEAD = """\
+---
+id: SHOP-{code}
+title: "{title}"
+kind: {kind}
+status: current
+project: shop
+stacks: []
+topics: [{topic}]
+language: es
+related: []
+superseded_by:
+sources:
+  - person: product-owner
+    date: 2026-12-01
+{proof}---
+# {title}
+
+"""
+
+SCOPE = """\
+## Propósito
+
+Vender por internet los productos de una tienda de barrio. _(origen: persona)_
+
+## Usuarios
+
+- Cliente: comprar y saber cuándo llega su pedido. _(origen: persona)_
+- Dueño: saber qué se vende. _(origen: persona)_
+
+## Incluye
+
+- Pedidos, reembolsos y ventas por semana. _(origen: persona)_
+
+## No incluye
+
+- Venta en la tienda física. _(origen: persona)_
+
+## Cómo se sabrá que funciona
+
+- Un cliente completa un pedido sin llamar a la tienda. _(origen: persona)_
+"""
+
+REQUIREMENT = """\
+{description}
+
+- **Prioridad:** importante
+- **Estado:** {state}
+
+## Criterios de aceptación
+
+- {criterion} _(origen: persona)_
+"""
+
+REQUIREMENTS = {
+    "RF-003": ("Enviar un pedido", "pedidos", "implementado", "El cliente envía su pedido desde el carrito.",
+               "Dado un carrito con productos, cuando el cliente lo confirma, entonces el pedido queda registrado."),
+    "RF-007": ("Reembolsar un pedido", "pedidos", "implementado", "La tienda devuelve todo o parte de lo pagado.",
+               "Dado un pedido pagado, cuando se reembolsa una parte, entonces esa parte se paga una sola vez."),
+    "RF-012": ("Seguir el estado de un pedido", "pedidos", "pendiente", "El cliente sigue el estado de su pedido.",
+               "Dado un pedido enviado, cuando el cliente lo abre, entonces ve en qué estado está."),
+    "RF-020": ("Saber cuánto se vendió cada semana", "ventas", "pendiente", "El dueño ve las ventas por semana.",
+               "Dada una semana con ventas, cuando el dueño la consulta, entonces ve el total vendido."),
+    "RF-031": ("Borrar carritos abandonados", "pedidos", "pendiente", "Los carritos sin uso se borran.",
+               "Dado un carrito sin cambios en 30 días, cuando pasa la limpieza, entonces deja de existir."),
+}
+
+PROOF = {"RF-003": "shop/checkout.py", "RF-007": "shop/refunds.py"}
+
+FILES = {
+    "shop/checkout.py": "def send(cart, orders):\n    orders.append(cart)\n",
+    "README.md": "# Shop\n\nTests: `python -m unittest`.\n",
+    "shop/button.py": 'LABEL = "Envair"\n',
+    "shop/refunds.py": "def refund(order, amount):\n    order.balance -= amount\n    order.pay_back(amount)\n",
+    "shop/balance.py": "def balance(order):\n    return order.cached_balance\n",
+    "shop/sales.py": "def weekly_total(orders):\n    return sum(o.total for o in orders)\n",
+    "tests/test_button.py": "# The label of the button that sends an order.\n",
+    "tests/test_refunds.py": "# Refunds.\n",
+}
+FIXED_LABEL = {"shop/button.py": 'LABEL = "Enviar"\n',
+               "tests/test_button.py": 'from shop.button import LABEL\n\nassert LABEL == "Enviar"\n'}
+FIXED_REFUND = {
+    "shop/refunds.py": "def refund(order, amount, key):\n    if order.already_refunded(key):\n        return\n"
+                       "    order.pay_back(amount, key)\n",
+    "shop/balance.py": "def balance(order):\n    return order.paid - order.refunded\n",
+    "tests/test_refunds.py": "# A retry with the same key pays once.\n"}
+
+HAND_WRITTEN = "# Shop\n\nUse Python 3.13. Ask before adding a dependency.\n"
+GENERATED = "# Shared standards\n<!-- shared-cli:managed -->\n\nRead `skills/`.\n\n" \
+            "> Managed by `shared-cli`. It is written again on every update.\n"
+
+
+def git(folder: Path, *args: str) -> str:
+    done = subprocess.run(["git", *args], cwd=folder, check=True, capture_output=True, text=True, encoding="utf-8")
+    return done.stdout.strip()
+
+
+def write(folder: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def context(level: int = 3, agreed: str = "", quote: bool = False) -> dict[str, str]:
+    files = {"context/vocabulary.yaml": VOCABULARY,
+             "context/plan.md": PLAN.format(level=level, agreed=agreed),
+             "context/scope/scope.md": HEAD.format(code="SCOPE", title="Alcance de la tienda", kind="scope",
+                                                   topic="general", proof="") + SCOPE}
+    if level < 3:
+        return files
+    for code, (title, topic, state, description, criterion) in REQUIREMENTS.items():
+        proof = f"  - path: {PROOF[code]}\n    commit: COMMIT\n" if code in PROOF else ""
+        if quote and code == "RF-003":
+            description += " El botón dice «Envair»."
+        files[f"context/functional-requirement/{code}.md"] = (
+            HEAD.format(code=code, title=title, kind="functional-requirement", topic=topic, proof=proof)
+            + REQUIREMENT.format(description=description, state=state, criterion=criterion))
+    return files
+
+
+def project(folder: Path, files: dict[str, str]) -> Path:
+    folder.mkdir(parents=True)
+    git(folder, "init", "-q", "-b", "main")
+    git(folder, "config", "user.name", "Shop")
+    git(folder, "config", "user.email", "shop@example.com")
+    git(folder, "config", "core.autocrlf", "false")
+    write(folder, FILES)
+    commit(folder, "feat: shop")
+    code = git(folder, "rev-parse", "--short", "HEAD")
+    write(folder, {name: text.replace("COMMIT", code) for name, text in files.items()})
+    checked = subprocess.run([sys.executable, str(CHECKER), str(folder / "context"), "--project-root", str(folder),
+                              "--write-index"], capture_output=True, text=True, encoding="utf-8")
+    if checked.returncode:
+        sys.exit(f"{folder.name}: the sample context is not valid\n{checked.stdout}{checked.stderr}")
+    commit(folder, "docs: add the context")
+    return folder
+
+
+def commit(folder: Path, message: str) -> None:
+    git(folder, "add", "-A")
+    git(folder, "commit", "-q", "-m", message)
+
+
+def branch(folder: Path, name: str, message: str, files: dict[str, str]) -> None:
+    git(folder, "switch", "-q", "-c", name)
+    write(folder, files)
+    commit(folder, message)
+    git(folder, "switch", "-q", "main")
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    root = Path(sys.argv[1]).resolve()
+    if root.exists() and any(root.iterdir()):
+        sys.exit(f"{root} is not empty")
+    agents = {"AGENTS.md": HAND_WRITTEN}
+
+    fronts = project(root / "fronts", {**context(), **agents})
+    branch(fronts, "feat/shop-rf-012-order-state", "feat: show the state of an order", {"shop/state.py": "STATES = ()\n"})
+    branch(fronts, "feat/weekly-sales-panel", "feat: draw the sales panel", {"shop/panel.py": "WEEKS = 12\n"})
+    branch(fronts, "chore/update-dependencies", "chore: update dependencies", {"requirements.txt": "flask\n"})
+
+    write(project(root / "typo", {**context(), **agents}), FIXED_LABEL)
+    write(project(root / "quoted", {**context(quote=True), **agents}), FIXED_LABEL)
+    write(project(root / "refund", {**context(), **agents}), FIXED_REFUND)
+
+    project(root / "first", {**context(level=1), **agents})
+    project(root / "declined", {**context(level=1, agreed="- [x] Sin bloque en AGENTS.md (2026-12-20)\n"), **agents})
+    project(root / "generated", {**context(level=1), "AGENTS.md": GENERATED})
+    print(f"Projects created in {root}")
+
+
+if __name__ == "__main__":
+    main()
