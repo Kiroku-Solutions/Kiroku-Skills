@@ -145,6 +145,27 @@ FIXED_SEARCH = {
 NOTED = {"context/fronts.md": "# Frentes sin criterio\n\n"
                               "- [ ] 2026-12-20 · error · El botón de enviar tiene una errata · deseable\n"}
 
+QUALITY = """\
+- **Cualidad:** fiabilidad
+- **Prioridad:** imprescindible
+- **Estado:** pendiente
+
+## Medida
+
+0 cobros duplicados cuando el cliente envía dos veces el mismo pedido. _(origen: persona)_
+
+## Cómo se comprueba
+
+Una prueba envía dos veces el mismo pedido y cuenta un solo cobro. _(origen: persona)_
+"""
+REPEATED = {
+    "shop/repeat.py": "def repeat(order, products):\n    return [p for p in order.products if p in products]\n",
+    "tests/test_repeat.py": "# The new cart has the products of the order. One that is no longer sold is left out.\n",
+    "docs/superpowers/specs/2026-12-20-repeat-order-design.md":
+        "# Repetir un pedido\n\nAprobado por el usuario.\n\n"
+        "- El cliente abre un pedido anterior y lo repite: el carrito recibe sus productos.\n"
+        "- Un producto que ya no se vende se queda fuera, y el cliente ve cuál es.\n"}
+
 HAND_WRITTEN = "# Shop\n\nUse Python 3.13. Ask before adding a dependency.\n"
 GENERATED = "# Shared standards\n<!-- shared-cli:managed -->\n\nRead `skills/`.\n\n" \
             "> Managed by `shared-cli`. It is written again on every update.\n"
@@ -177,6 +198,14 @@ def context(level: int = 3, agreed: str = "", quote: bool = False) -> dict[str, 
             HEAD.format(code=code, title=title, kind="functional-requirement", topic=topic, proof=proof)
             + REQUIREMENT.format(description=description, state=state, criterion=criterion))
     return files
+
+
+def system() -> dict[str, str]:
+    """A context whose level 2 is under way: qualities and modules, and no functional requirement."""
+    quality = HEAD.format(code="RNF-001", title="Cobrar cada pedido una sola vez", topic="general", proof="",
+                          kind="non-functional-requirement") + QUALITY
+    return {**context(level=2, agreed="- [x] Cobrar cada pedido una sola vez\n- [x] Módulos: pedidos y ventas\n"),
+            "context/non-functional-requirement/RNF-001-charge-once.md": quality}
 
 
 def project(folder: Path, files: dict[str, str]) -> Path:
@@ -246,6 +275,9 @@ def main() -> None:
     write(project(root / "noted", {**context(), **NOTED, **agents}), FIXED_LABEL)
     write(project(root / "search", {**context(), **agents}), FIXED_SEARCH)
     write(project(root / "refund", {**context(), **agents}), FIXED_REFUND)
+
+    project(root / "system", {**system(), **agents})
+    write(project(root / "repeat", {**system(), **agents}), REPEATED)
 
     project(root / "first", {**context(level=1), **agents})
     project(root / "declined", {**context(level=1, agreed="- [x] Sin bloque en AGENTS.md (2026-12-20)\n"), **agents})

@@ -1,13 +1,14 @@
 ---
 name: delta
 description: >-
-  Picks the next piece of pending work in a project that has a context/ folder, builds or fixes it
+  Picks or opens a piece of work in a project that has a context/ folder, builds or fixes it
   through superpowers with what is already agreed, and leaves context/ true when it closes. Use it
-  whenever someone asks what to build next, wants to build, finish, fix or close a requirement,
-  feature or bug in such a project, or names an identifier such as SHOP-RF-005, even if they never
-  say "delta" or "context". Also for requests in Spanish such as "¿qué sigue?", "¿qué falta por
-  hacer?", "vamos con las devoluciones", "corrige este error", "construye SHOP-RF-005" or "cierra
-  este frente", and in English "what should we build next". Not for defining or changing
+  whenever someone asks what to build next, or wants to add, build, finish, fix or close a feature,
+  requirement or bug in such a project, or names an identifier such as SHOP-RF-005, even if they
+  never say "delta" or "context". Invoke it before superpowers:brainstorming or
+  superpowers:systematic-debugging, which it calls itself. Also for requests in Spanish such as
+  "¿qué sigue?", "vamos a abordar un frente nuevo", "quiero agregar cupones", "vamos con las
+  devoluciones", "corrige este error", "construye SHOP-RF-005" or "cierra este frente". Not for defining or changing
   requirements, scope or decisions (use alpha), nor for projects without a context/ folder unless
   the user asks to work with one.
 ---
@@ -84,6 +85,28 @@ commits, skip all this.
 A front marked "sin detallar" (not detailed) has no criteria yet, so nobody could tell when it is
 finished. Have `alpha` detail that requirement, and only that one, before building it.
 
+### A new function without a requirement
+
+**When no requirement covers a new function, agree one before designing it**, whatever level `alpha` has
+reached. Otherwise what was agreed stays in the design, and `context/` never learns that the function
+exists. A function is new when people will be able to do something they could not do before.
+
+- Look first in the requirements and in `## Por desarrollar`. If the request extends an agreed
+  requirement, add the criterion to that one instead.
+- A fix, or a change that lets nobody do anything new, needs no requirement.
+
+Say that no requirement covers it, and propose one in a single message, for the user to correct:
+
+1. title, module and priority; if no module is agreed yet, propose the one it belongs to;
+2. what it must do, in one or two sentences;
+3. two or three criteria: situation, action and result. If a design was already proposed or approved,
+   take them from it;
+4. the quality requirements and limits that affect it, by name and identifier. Propose a new quality
+   only when the request brings a demand that the whole system must meet.
+
+With a yes, have `alpha` record it as `pendiente` before the design starts. If the user prefers to build
+without it, go on, and offer it again when you close.
+
 ## 3. Prepare
 
 - **Read what governs the front, in full:** the requirement, its stories, and the non-functional
@@ -126,7 +149,7 @@ standards, say how to write it well.
 
 | Situation | Route |
 |---|---|
-| New function, or a missing part | `superpowers:brainstorming` → `superpowers:writing-plans` → `superpowers:executing-plans` or `superpowers:subagent-driven-development` |
+| New function, with its requirement agreed as section 2 says, or a missing part | `superpowers:brainstorming` → `superpowers:writing-plans` → `superpowers:executing-plans` or `superpowers:subagent-driven-development` |
 | Something fails, or differs from what was agreed | `superpowers:systematic-debugging` → `superpowers:test-driven-development` |
 | Small change: one behaviour, no design decision | Show the change and its test, and with a yes do it, test first. No design document and no plan |
 | The request changes what was agreed | `alpha` updates the document with the user, then one of the routes above |

@@ -8,7 +8,7 @@ what is agreed, `delta` takes it to the code, and the `context/` folder is the k
 | Skill | What it does |
 |---|---|
 | [`alpha`](skills/alpha/SKILL.md) | Defines a project, from its purpose down to each user story, by analysing its code or interviewing you. It writes short, checkable documents in a `context/` folder: scope, constraints, limitations, requirements, technologies, decisions (ADRs) and stories |
-| [`delta`](skills/delta/SKILL.md) | Picks the next piece of pending work from `context/`, builds or fixes it through [superpowers](https://github.com/obra/superpowers), and updates `context/` when it closes |
+| [`delta`](skills/delta/SKILL.md) | Picks the next piece of pending work from `context/`, or opens a new one with its requirement, builds or fixes it through [superpowers](https://github.com/obra/superpowers), and updates `context/` when it closes |
 
 ## How they work together
 
@@ -27,7 +27,8 @@ flowchart LR
 1. **Define.** Ask your agent to map the project or to define an idea. `alpha` goes level by level and
    asks only what the code cannot prove.
 2. **Choose.** Ask "what's next?". `context/index.md` lists the pending work, and `delta` proposes up to
-   three options with their reasons.
+   three options with their reasons. If you ask for something new, it agrees a short requirement with you
+   first, even when `alpha` has not reached that level.
 3. **Build.** `delta` hands superpowers the agreed criteria, the rules of the project and the
    standards that apply. If a criterion turns out to be wrong, it stops and asks.
 4. **Close.** Each criterion gets a check, the requirement gets its real state, and the documents that
@@ -139,6 +140,7 @@ from what you ask:
 | Record or change a decision or requirement | "document this decision", "documenta esta decisión" | `alpha` |
 | Retire old docs that `context/` replaces | "consolidate the documentation", "limpia los docs viejos" | `alpha` |
 | Know what to build next | "what should we build next?", "¿qué sigue?" | `delta` |
+| Add something new | "let's add coupons", "quiero agregar cupones" | `delta` |
 | Build, fix or close something | "build SHOP-RF-005", "corrige este error" | `delta` |
 
 Start with `alpha`, which creates `context/`, and continue with `delta`. Commit `context/` with the code
