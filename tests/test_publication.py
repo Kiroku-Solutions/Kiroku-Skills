@@ -1,0 +1,277 @@
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from support import BODIES, DEFAULT_VOCAB, PERSON, codes, doc, git
+
+from publication import PublicationError, build, checkout, commits_by_path
+
+RF = "functional-requirement/RF-001.md"
+ADR = "adr/ADR-001.md"
+RF_PATH = f"context/{RF}"
+ANA = "--author=Ana Pérez <ana@example.test>"
+BOM = b"\xef\xbb\xbf"
+
+
+def citing(commit, path="src/code.py"):
+    return f"{PERSON}\n  - path: {path}\n    commit: {commit}"
+
+
+class PublicationCase(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp = Path(temp.name).resolve()
+        self.root = self.tmp / "repo"
+        self.scratch = self.tmp / "scratch"
+        self.root.mkdir()
+        self.scratch.mkdir()
+        # The temporary copy lands here, so a leftover can be seen.
+        patch = mock.patch.object(tempfile, "tempdir", str(self.scratch))
+        patch.start()
+        self.addCleanup(patch.stop)
+        git(self.root, "init", "-q", "-b", "main")
+        # The setting of the machines that publish; nothing may depend on the global one.
+        git(self.root, "config", "core.autocrlf", "true")
+
+    def write(self, files):
+        for rel, content in files.items():
+            target = self.root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data = content if isinstance(content, bytes) else content.encode("utf-8")
+            target.write_bytes(data)
+
+    def commit(self, files=None, *args):
+        self.write(files or {})
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "change", *args)
+        return git(self.root, "rev-parse", "HEAD")
+
+    def context(self, docs=None, folder="", *args):
+        docs = docs or {RF: doc()}
+        files = {f"{folder}context/{rel}": text for rel, text in docs.items()}
+        files[f"{folder}context/vocabulary.yaml"] = DEFAULT_VOCAB
+        return self.commit(files, *args)
+
+    def build(self, commit, base=None, root=None):
+        return build(root or self.root, commit, "main", base, False)
+
+    def blob(self, commit, path):
+        command = ["git", "-C", str(self.root), "cat-file", "blob", f"{commit}:{path}"]
+        return subprocess.run(command, check=True, capture_output=True).stdout
+
+    def assert_nothing_left(self):
+        listed = git(self.root, "worktree", "list", "--porcelain")
+        self.assertEqual(listed.count("worktree "), 1, listed)
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
+
+class PayloadTests(PublicationCase):
+    def test_payload_has_the_contract_fields(self):
+        commit = self.context()
+        payload = build(self.root, commit[:8], "develop", None, True)
+        self.assertEqual(set(payload), {"commit", "branch", "baseCommit", "acceptRewrite",
+                                        "vocabulary", "sharedVocabulary", "documents",
+                                        "staleDocuments", "changes"})
+        self.assertEqual((payload["commit"], payload["branch"], payload["baseCommit"]),
+                         (commit, "develop", None))
+        self.assertIs(payload["acceptRewrite"], True)
+        self.assertEqual(payload["vocabulary"], DEFAULT_VOCAB)
+        self.assertEqual(payload["documents"], [{"path": RF, "content": doc()}])
+        shared = payload["sharedVocabulary"]
+        self.assertEqual(set(shared), {"kinds", "taskTypes"})
+        self.assertIn("implement", shared["taskTypes"])
+        self.assertTrue(all(set(k) == {"name", "code", "description"} for k in shared["kinds"]))
+        self.assertIn("ADR", [k["code"] for k in shared["kinds"]])
+
+    def test_content_is_identical_to_git(self):
+        crlf = doc().replace("\n", "\r\n").encode("utf-8")
+        bom = BOM + doc("adr").encode("utf-8")
+        commit = self.context({RF: crlf, ADR: bom})
+        documents = {d["path"]: d["content"].encode("utf-8")
+                     for d in self.build(commit)["documents"]}
+        self.assertEqual(documents, {RF: self.blob(commit, RF_PATH),
+                                     ADR: self.blob(commit, f"context/{ADR}")})
+        self.assertEqual(documents, {RF: crlf, ADR: bom})
+
+    def test_working_files_are_left_out(self):
+        commit = self.context({RF: doc(), "plan.md": "# Plan\n", "fronts.md": "# Fronts\n",
+                               "index.md": "# Index\n", "superpowers/design.md": "# Design\n"})
+        payload = self.build(commit)
+        self.assertEqual([d["path"] for d in payload["documents"]], [RF])
+        self.assertEqual(list(payload["changes"]), [RF])
+
+    def test_uncommitted_changes_are_not_published(self):
+        commit = self.context()
+        self.write({RF_PATH: doc(title="Sin confirmar"), f"context/{ADR}": doc("adr"),
+                    "context/vocabulary.yaml": "project: other\n"})
+        payload = self.build(commit)
+        self.assertEqual(payload["documents"], [{"path": RF, "content": doc()}])
+        self.assertEqual(payload["vocabulary"], DEFAULT_VOCAB)
+
+    def test_project_in_a_subfolder(self):
+        self.commit({"src/code.py": "outside\n"})
+        code = self.commit({"apps/web/src/code.py": "inside\n"})
+        commit = self.context({RF: doc(sources=citing(code))}, "apps/web/")
+        payload = self.build(commit, root=self.root / "apps" / "web")
+        self.assertEqual([d["path"] for d in payload["documents"]], [RF])
+        self.assertEqual(payload["staleDocuments"], [])
+        self.assertEqual([c["commit"] for c in payload["changes"][RF]], [commit])
+
+    def test_accents_and_spaces_in_paths(self):
+        rel = "functional-requirement/RF-001 recuperación de año.md"
+        commit = self.context({rel: doc()}, "mi app ñ/")
+        payload = self.build(commit, root=self.root / "mi app ñ")
+        self.assertEqual(payload["documents"], [{"path": rel, "content": doc()}])
+        self.assertEqual(list(payload["changes"]), [rel])
+
+
+class CheckTests(PublicationCase):
+    def fails(self, commit):
+        with self.assertRaises(PublicationError) as raised:
+            self.build(commit)
+        self.assert_nothing_left()
+        return raised.exception
+
+    def test_checker_error_stops_everything(self):
+        commit = self.context({RF: doc(), ADR: doc("adr", drop=("title",))})
+        error = self.fails(commit)
+        self.assertEqual(codes(error.findings, "error"), ["metadata.missing"])
+        self.assertTrue(str(error))
+
+    def test_source_outside_git_stops_everything(self):
+        self.write({"notes.md": "not committed\n"})
+        source = f"{PERSON}\n  - path: notes.md\n    date: 2026-12-28"
+        git(self.root, "config", "core.excludesfile", str(self.tmp / "ignored"))
+        (self.tmp / "ignored").write_text("notes.md\n", encoding="utf-8")
+        error = self.fails(self.context({RF: doc(sources=source)}))
+        self.assertEqual(codes(error.findings, "error"), ["source.not-found"])
+
+    def test_open_questions_do_not_stop_it(self):
+        body = BODIES["functional-requirement"] + "\n## Preguntas abiertas\n\n- ¿Cuándo?\n"
+        commit = self.context({RF: doc(body=body)})
+        self.assertEqual(len(self.build(commit)["documents"]), 1)
+
+    def test_stale_documents_are_listed(self):
+        code = self.commit({"src/code.py": "one\n"})
+        self.commit({"src/code.py": "two\n"})
+        commit = self.context({RF: doc(sources=citing(code)), ADR: doc("adr")})
+        self.assertEqual(self.build(commit)["staleDocuments"], [RF])
+
+    def test_unchanged_crlf_source_is_not_stale(self):
+        code = self.commit({"src/code.py": b"one\r\ntwo\r\n", "src/lf.py": "one\ntwo\n"})
+        sources = citing(code) + citing(code, "src/lf.py").removeprefix(PERSON)
+        commit = self.context({RF: doc(sources=sources)})
+        self.assertEqual(self.build(commit)["staleDocuments"], [])
+
+    def test_commit_without_context(self):
+        error = self.fails(self.commit({"src/code.py": "x\n"}))
+        self.assertIn("context/", str(error))
+        self.assertEqual(error.findings, [])
+
+    def test_context_without_documents(self):
+        error = self.fails(self.commit({"context/vocabulary.yaml": DEFAULT_VOCAB}))
+        self.assertIn("no documents", str(error))
+
+    def test_git_failure_is_reported_without_traceback(self):
+        self.context()
+        error = self.fails("0" * 40)
+        self.assertIn("fatal", str(error))
+
+
+class HistoryTests(PublicationCase):
+    def test_commits_since_the_base_with_their_authors(self):
+        base = self.context({RF: doc(), ADR: doc("adr")})
+        first = self.commit({RF_PATH: doc(title="Uno"), "src/code.py": "x\n"}, ANA)
+        (self.root / "context" / ADR).unlink()
+        second = self.commit({RF_PATH: doc(title="Dos"), "context/vocabulary.yaml": "x: 1\n"})
+        changes = commits_by_path(self.root, base, second)
+        self.assertEqual(set(changes), {RF, ADR})
+        self.assertEqual([(c["commit"], c["author"]) for c in changes[RF]],
+                         [(second, "t"), (first, "Ana Pérez")])
+        self.assertEqual([c["commit"] for c in changes[ADR]], [second])
+        self.assertEqual(set(changes[ADR][0]), {"commit", "author", "date"})
+        self.assertRegex(changes[ADR][0]["date"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$")
+        self.assertNotIn("example.test", str(changes))
+        self.assertEqual(commits_by_path(self.root, second, second), {})
+
+    def test_first_publication_has_the_whole_history(self):
+        first = self.context()
+        second = self.commit({RF_PATH: doc(title="Uno")})
+        git(self.root, "config", "log.showroot", "false")
+        for base in (None, "0" * 40):  # A base this repository lacks: nothing to start from.
+            with self.subTest(base):
+                changes = commits_by_path(self.root, base, second)
+                self.assertEqual([c["commit"] for c in changes[RF]], [second, first])
+        self.assertEqual(self.build(second, "0" * 40)["baseCommit"], "0" * 40)
+
+    def test_rename_counts_for_both_paths(self):
+        base = self.context()
+        renamed = "functional-requirement/RF-002.md"
+        git(self.root, "mv", RF_PATH, f"context/{renamed}")
+        commit = self.commit()
+        self.assertEqual(set(commits_by_path(self.root, base, commit)), {RF, renamed})
+
+    def test_merge_resolution_is_attributed(self):
+        base = self.context()
+        git(self.root, "checkout", "-q", "-b", "side")
+        side = self.commit({RF_PATH: doc(title="Lado")})
+        git(self.root, "checkout", "-q", "main")
+        main = self.commit({RF_PATH: doc(title="Principal")})
+        with self.assertRaises(subprocess.CalledProcessError):
+            git(self.root, "merge", "side")
+        merge = self.commit({RF_PATH: doc(title="Resuelto")}, ANA)
+        changes = commits_by_path(self.root, base, merge)[RF]
+        self.assertEqual({c["commit"] for c in changes}, {side, main, merge})
+        self.assertEqual((changes[0]["commit"], changes[0]["author"]), (merge, "Ana Pérez"))
+
+
+class CheckoutTests(PublicationCase):
+    def test_temporary_copy_is_always_removed(self):
+        commit = self.context()
+        with checkout(self.root, commit) as copy:
+            self.assertTrue((copy / RF_PATH).is_file())
+        self.assert_nothing_left()
+        for interruption in (RuntimeError, KeyboardInterrupt):
+            with self.subTest(interruption.__name__):
+                with self.assertRaises(interruption):
+                    with checkout(self.root, commit):
+                        raise interruption
+                self.assert_nothing_left()
+
+    def test_failed_checkout_leaves_nothing(self):
+        commit = self.commit({".gitattributes": "*.bin filter=broken\n", "a.bin": "x\n"})
+        git(self.root, "config", "filter.broken.smudge", "false")
+        git(self.root, "config", "filter.broken.required", "true")
+        with self.assertRaises(PublicationError):
+            with checkout(self.root, commit):
+                self.fail("the checkout should not have worked")
+        self.assert_nothing_left()
+
+    def test_other_worktrees_stay_registered(self):
+        commit = self.context()
+        mine = self.tmp / "mine"
+        git(self.root, "worktree", "add", "-q", "--detach", str(mine))
+        mine.rename(self.tmp / "unplugged")  # A general prune would forget it.
+        with checkout(self.root, commit):
+            pass
+        self.assertEqual(git(self.root, "worktree", "list", "--porcelain").count("worktree "), 2)
+
+    def test_hooks_do_not_run(self):
+        commit = self.context()
+        marker = self.tmp / "hook-ran"
+        hook = self.root / ".git" / "hooks" / "post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\necho ran > '{marker.as_posix()}'\n", encoding="utf-8",
+                        newline="\n")
+        hook.chmod(0o755)
+        git(self.root, "config", "core.hooksPath", hook.parent.as_posix())
+        with checkout(self.root, commit):
+            pass
+        self.assertFalse(marker.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
