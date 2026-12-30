@@ -26,6 +26,8 @@ from publication import (PublicationError, build, git_line, git_output, has_comm
 
 DEFAULT_URL = "http://127.0.0.1:8080"
 ATTEMPTS = 3
+# What ssh says when it could not ask. It does not translate its messages.
+_SSH_QUESTIONS = (b"Permission denied (", b"Host key verification failed")
 _USER_IN_ADDRESS = re.compile(r"(?<=://)[^/\s'\"]*@")
 _COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
@@ -118,17 +120,36 @@ def _check_remote_prefix(root: Path, remote: str, branch: str) -> None:
                       f"the remote: --branch {branch.removeprefix(f'{remote}/')}")
 
 
-def _fetch(root: Path, remote: str, branch: str) -> str:
+def _ssh_needs_terminal() -> bool:
+    """Whether ssh could not ask, and can if Git shares the terminal.
+
+    Git keeps the input and output of ssh for itself. On Windows, if the errors are kept too, ssh
+    sees no terminal. On the other systems it opens the terminal by its name.
+    """
+    return os.name == "nt" and sys.stdin.isatty() and sys.stderr.isatty()
+
+
+def _fetch(console: Console, root: Path, remote: str, branch: str) -> str:
     """Bring the branch from the remote and return its commit. No local branch moves."""
     tracking = f"refs/remotes/{remote}/{branch}"
-    fetched = run_git(root, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules",
-                      "--no-write-fetch-head", remote, f"+refs/heads/{branch}:{tracking}")
-    if fetched.returncode:
+    fetch = ("fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
+             remote, f"+refs/heads/{branch}:{tracking}")
+    fetched = run_git(root, *fetch)
+    # A passphrase, or whether to trust a new server.
+    unasked = any(sign in (fetched.stderr or b"") for sign in _SSH_QUESTIONS)
+    if fetched.returncode and unasked and _ssh_needs_terminal():
+        console.warn("SSH may need an answer from you, such as the passphrase of your key:")
+        if run_git(root, *fetch, terminal=True).returncode:
+            raise Stop(2, f"Cannot fetch `{branch}` from `{remote}`. Git says why above.")
+    elif fetched.returncode:
         listed = run_git(root, "ls-remote", "--exit-code", remote, f"refs/heads/{branch}")
         if listed.returncode == 2:  # The remote answered, and it has no such branch.
             raise Stop(2, f"The remote `{remote}` has no branch `{branch}`. Push it first with "
                           f"git push {remote} {branch}, or name another with --branch.")
         reason = fetched.stderr.decode("utf-8", errors="replace").strip()
+        if unasked:
+            reason += ("\nIf SSH has to ask you something, such as the passphrase of your key, run "
+                       "this command yourself in a terminal.")
         raise Stop(2, f"Cannot fetch `{branch}` from `{remote}`. Git says: {reason}")
     return git_line(root, "rev-parse", "--verify", "--end-of-options", f"{tracking}^{{commit}}")
 
@@ -377,7 +398,7 @@ def _publish(args: argparse.Namespace, console: Console) -> int:
         state = _published_state(client, project, args.branch or "<branch>")
         branch = _choose_branch(state, args.branch, project, root)
         _check_branch(root, branch)  # The served one is someone else's text.
-        commit = _fetch(root, args.remote, branch)
+        commit = _fetch(console, root, args.remote, branch)
         _check_identifiers(commit)
         published = state["commit"] if state else None
         if published and not args.accept_rewrite:

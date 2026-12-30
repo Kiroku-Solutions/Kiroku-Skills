@@ -37,11 +37,13 @@ class PublicationError(Exception):
         self.findings = findings or []
 
 
-def run_git(root: Path, *args: str) -> subprocess.CompletedProcess:
+def run_git(root: Path, *args: str, terminal: bool = False) -> subprocess.CompletedProcess:
+    """Run Git and keep what it says. With `terminal` its messages go straight to the user."""
     command = ["git", "-C", str(root), *args]
     environment = {**git_environment(), "GIT_LFS_SKIP_SMUDGE": "1"}
     try:
-        return subprocess.run(command, capture_output=True, env=environment)
+        return subprocess.run(command, stdout=subprocess.PIPE,
+                              stderr=None if terminal else subprocess.PIPE, env=environment)
     except FileNotFoundError:
         raise PublicationError("Git is not installed or is not in PATH.") from None
 
