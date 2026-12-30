@@ -22,6 +22,7 @@ from urllib.parse import unquote
 
 from check_context import _use_utf8, resolve_project_root  # First: it explains a missing PyYAML.
 from context_model import ORIGIN, load_context, split_metadata, visible
+from context_rules import git_environment
 
 SAVED, BRANCH, CHANGED, NONE = "saved", "branch", "changed", "none"
 
@@ -62,7 +63,8 @@ def _git(root: Path, *args: str) -> str | None:
     """Return the output of a Git command, or None when it fails or Git is missing."""
     command = ["git", "--literal-pathspecs", "-C", str(root), *args]
     try:
-        result = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace")
+        result = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace",
+                                env=git_environment())
     except FileNotFoundError:
         return None
     return result.stdout if result.returncode == 0 else None

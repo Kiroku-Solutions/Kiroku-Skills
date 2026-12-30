@@ -1,8 +1,10 @@
 import contextlib
 import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from support import doc, git, make_repo
 
@@ -94,6 +96,14 @@ class CopyTests(ProjectCase):
         self.write(root, "docs/b.md", "other")
         found = copies(root, [name, "docs/b.md"])
         self.assertEqual([found[name][0], found["docs/b.md"][0]], [SAVED, CHANGED])
+
+    def test_a_hook_environment_does_not_hide_the_copies(self):
+        # Git sets GIT_DIR for its hooks; `git -C` would then take the subfolder for the whole tree.
+        repo = self.repo({"shop/docs/a.md": "x", "shop/context/plan.md": "x"})
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(repo / ".git")}):
+            found = copies(repo / "shop", ["docs/a.md"])
+            self.assertEqual(context_copy(repo / "shop" / "context"), SAVED)
+        self.assertEqual(found["docs/a.md"][0], SAVED)
 
     def test_without_commits_or_without_git(self):
         for name, prepare in (("empty", lambda root: git(root, "init", "-q")),
