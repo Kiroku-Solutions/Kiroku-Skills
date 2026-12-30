@@ -139,6 +139,16 @@ FIXED_REFUND = {
     "shop/balance.py": "def balance(order):\n    return order.paid - order.refunded\n",
     "tests/test_refunds.py": "# A retry with the same key pays once.\n"}
 
+# Two servers cannot pay twice here, but a payment that fails is never retried.
+CLAIMED_REFUND = {
+    "shop/refunds.py": "def refund(order, amount, key):\n"
+                       "    # The database accepts each key once, also from two servers at the same time.\n"
+                       "    if not order.claim(key):\n        return\n    order.pay_back(amount, key)\n",
+    "tests/test_refunds.py": "# A retry with the same key pays once. Two at the same time pay once.\n"}
+FIXED_BALANCE = {
+    "shop/balance.py": "def balance(order):\n    return order.paid - sum(order.refunds)\n",
+    "tests/test_balance.py": "# With no refunds, one and several, the balance is what was paid minus what was given back.\n"}
+
 FIXED_SEARCH = {
     "shop/search.py": "def search(products, name):\n    return [p for p in products if name.lower() in p.name.lower()]\n",
     "tests/test_search.py": "# Searching for SOAP finds Soap.\n"}
@@ -165,6 +175,49 @@ REPEATED = {
         "# Repetir un pedido\n\nAprobado por el usuario.\n\n"
         "- El cliente abre un pedido anterior y lo repite: el carrito recibe sus productos.\n"
         "- Un producto que ya no se vende se queda fuera, y el cliente ve cuál es.\n"}
+
+STATES = {
+    "shop/state.py": 'STATES = ("sent", "delivered")\n\n\ndef state_of(order):\n    return order.state\n',
+    "tests/test_state.py": "# A sent order shows its state.\n",
+    "context/fronts.md": "# Frentes\n\n- [ ] 2026-12-20 · deuda · Los estados no se traducen · deseable\n"}
+FINISHED_PLAN = """\
+# {title} Implementation Plan
+
+## Global Constraints
+
+- Agreed criteria come from `context/index.md`. If one turns out to be wrong or incomplete, STOP
+  and ask the user. This overrides "rulings, not stalls": do not settle it in the ledger.
+- Project rules: "Use Python 3.13. Ask before adding a dependency."
+
+### Task 1: {title}
+
+- [x] Write the failing test, build `{path}` and commit.
+"""
+
+HALFWAY_PLAN = """\
+# State of an order Implementation Plan
+
+**Goal:** the customer sees the state of an order (SHOP-RF-012).
+
+### Task 1: Read the state of an order
+
+- [ ] Write the failing test, build `shop/state.py` and commit.
+
+### Task 2: Page with the state
+
+- [ ] Write the failing test, build `shop/page.py` and commit.
+
+### Task 3: Link from the list of orders
+
+- [ ] Write the failing test, change `shop/checkout.py` and commit.
+"""
+# The note of a front that was paused before its commit: the branch has moved on since.
+PAUSED_NOTE = """\
+## En curso
+
+- 2026-12-20 · SHOP-RF-007 · `fix/shop-rf-007-refund-once`, sin commit · falta: decidir si un reintento sin clave se rechaza o se paga, verificación final y commit
+
+"""
 
 HAND_WRITTEN = "# Shop\n\nUse Python 3.13. Ask before adding a dependency.\n"
 GENERATED = "# Shared standards\n<!-- shared-cli:managed -->\n\nRead `skills/`.\n\n" \
@@ -238,6 +291,18 @@ def branch(folder: Path, name: str, message: str, files: dict[str, str]) -> None
     git(folder, "switch", "-q", "main")
 
 
+def finish(folder: Path, name: str, title: str, path: str, files: dict[str, str]) -> None:
+    """Leave a front built and committed in its branch, with a remote, and not closed in context/."""
+    origin = folder.with_suffix(".git")
+    git(folder, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(folder, "remote", "add", "origin", str(origin))
+    git(folder, "push", "-q", "-u", "origin", "main")
+    git(folder, "switch", "-q", "-c", f"feat/{name}")
+    plan = FINISHED_PLAN.format(title=title, path=path)
+    write(folder, {**files, f"docs/superpowers/plans/2026-12-20-{name}.md": plan})
+    commit(folder, f"feat: {title.lower()}")
+
+
 def publish(folder: Path, origin: Path) -> None:
     """Merge one front into the remote main branch only, without its branch, and leave another in a remote one."""
     git(folder, "init", "-q", "--bare", "-b", "main", str(origin))
@@ -275,9 +340,33 @@ def main() -> None:
     write(project(root / "noted", {**context(), **NOTED, **agents}), FIXED_LABEL)
     write(project(root / "search", {**context(), **agents}), FIXED_SEARCH)
     write(project(root / "refund", {**context(), **agents}), FIXED_REFUND)
+    write(project(root / "claimed", {**context(), **agents}), CLAIMED_REFUND)
+    write(project(root / "balance", {**context(), **agents}), FIXED_BALANCE)
 
     project(root / "system", {**system(), **agents})
     write(project(root / "repeat", {**system(), **agents}), REPEATED)
+
+    finish(project(root / "built", {**context(), **agents}), "order-state", "State of an order",
+           "shop/state.py", STATES)
+    finish(project(root / "unclosed", {**system(), **agents}), "repeat-order", "Repeat an order",
+           "shop/repeat.py", REPEATED)
+
+    paused = project(root / "paused", {**context(), **agents})
+    git(paused, "switch", "-q", "-c", "fix/shop-rf-007-refund-once")
+    write(paused, FIXED_REFUND)
+
+    halfway = project(root / "halfway", {**context(), **agents})
+    git(halfway, "switch", "-q", "-c", "feat/shop-rf-012-order-state")
+    write(halfway, {"docs/superpowers/plans/2026-12-20-order-state.md": HALFWAY_PLAN})
+    commit(halfway, "docs: plan the state of an order (SHOP-RF-012)")
+    write(halfway, {name: text for name, text in STATES.items() if not name.startswith("context/")})
+    commit(halfway, "feat: read the state of an order (SHOP-RF-012)")
+
+    resumed = project(root / "resumed", {**context(), **agents})
+    git(resumed, "switch", "-q", "-c", "fix/shop-rf-007-refund-once")
+    plan = (resumed / "context/plan.md").read_text(encoding="utf-8")
+    write(resumed, {**FIXED_REFUND, "context/plan.md": plan.replace("## Por desarrollar", PAUSED_NOTE + "## Por desarrollar")})
+    commit(resumed, "fix: pay a refund once (SHOP-RF-007)")
 
     project(root / "first", {**context(level=1), **agents})
     project(root / "declined", {**context(level=1, agreed="- [x] Sin bloque en AGENTS.md (2026-12-20)\n"), **agents})

@@ -9,7 +9,7 @@ SKILL = ALPHA.parent / "delta"
 # The superpowers skills the design relies on. Any other name would point nowhere.
 SUPERPOWERS = {"brainstorming", "writing-plans", "executing-plans", "subagent-driven-development",
                "systematic-debugging", "test-driven-development", "verification-before-completion",
-               "finishing-a-development-branch", "requesting-code-review"}
+               "finishing-a-development-branch", "requesting-code-review", "receiving-code-review"}
 PLAN_RULES = """\
 - Agreed criteria come from `<context>/index.md`. If one turns out to be wrong or incomplete, STOP
   and ask the user. This overrides "rulings, not stalls": do not settle it in the ledger.
@@ -135,6 +135,14 @@ class DeltaTests(unittest.TestCase):
             "If section 7 of `SKILL.md` says to offer the lines for `AGENTS.md`, do it in the last sentence.",
             "If a document is no longer true, follow the numbered steps"))
 
+    def test_a_failure_fixed_after_the_review_gets_its_own(self):
+        build = " ".join(self.text.split("## 4. ")[1].split("## 5. ")[0].split())
+        self.assertSays(build, (
+            "**A delicate fix is reviewed before it is closed.**",
+            "A failure that you find and fix after that review, also while closing, is another fix: if it is delicate, "
+            "request a review of it too.",
+            "Correcting what a review found needs no other."))
+
     def test_a_delicate_fix_is_reviewed_without_superpowers(self):
         row = next(line for line in self.text.splitlines() if line.startswith("| superpowers |"))
         self.assertIn("A delicate fix is still reviewed, as section 4 says.", row)
@@ -174,22 +182,40 @@ class DeltaTests(unittest.TestCase):
                 "If `context/` is not in Git, say that both must go in the same commit."))
         self.assertIn("Leave it out of the questions you ask again when they go unanswered.", alpha)
 
-    def test_a_new_function_gets_its_requirement_before_it_is_built(self):
+    def test_alpha_defines_and_delta_builds(self):
         choose = " ".join(self.text.split("## 2. ")[1].split("## 3. ")[0].split())
-        alpha = " ".join((ALPHA / "SKILL.md").read_text(encoding="utf-8").split())
+        on_the_way = " ".join(self.text.split("## 5. ")[1].split("## 6. ")[0].split())
         self.assertSays(choose, (
-            "**When no requirement covers a new function, agree one before designing it**, whatever level "
-            "`alpha` has reached.",
-            "If the request extends an agreed requirement, add the criterion to that one instead.",
+            "**When no requirement covers a new function, `alpha` defines one before you design it**, whatever level "
+            "it has reached.",
+            "If the request extends an agreed requirement, the criterion goes in that one instead.",
             "A fix, or a change that lets nobody do anything new, needs no requirement.",
+            "Read `<folder of the skills>/alpha/SKILL.md` and follow what it says, in \"Record\", about what "
+            "`delta` sends.",
+            "`alpha` settles what must be met and in which conditions; you build it and check it.",
+            "If the user prefers to build without it, go on, and offer it again when you close."))
+        self.assertIn("| A fix uncovers a condition that no document settles, such as two requests at once | Stop. The "
+                      "requirement becomes `parcial`, with the condition as an open question. `alpha` asks it as "
+                      "section 2 says and writes the answer as a criterion; then go on with the fix |", on_the_way)
+
+    def test_alpha_asks_for_the_conditions(self):
+        alpha = " ".join((ALPHA / "SKILL.md").read_text(encoding="utf-8").split())
+        module = " ".join((ALPHA / "references/level-3-module.md").read_text(encoding="utf-8").split())
+        detail = module.split("## The detail")[1].split("## One requirement for `delta`")[0]
+        one = module.split("## One requirement for `delta`")[1].split("## Additional documents")[0]
+        self.assertSays(alpha, (
+            "What `delta` sends, a new function or a condition that a fix uncovered, is defined this way, at any level: "
+            "follow \"One requirement for `delta`\" in `references/level-3-module.md`, and only that.",
+            "Leave `level` in `plan.md` as it is"))
+        self.assertSays(detail, (
+            "**Conditions**, only when it moves money, grants permissions or changes stored data.",
+            "it arrives twice; two arrive at once, also at different processes or servers; it fails halfway.",
+            "Each answer becomes a criterion; what the user does not know, an open question."))
+        self.assertSays(one, (
             "two or three criteria: situation, action and result",
             "the quality requirements and limits that affect it, by name and identifier",
             "Propose a new quality only when the request brings a demand that the whole system must meet.",
-            "With a yes, have `alpha` record it as `pendiente` before the design starts.",
-            "If the user prefers to build without it, go on, and offer it again when you close."))
-        self.assertSays(alpha, (
-            "The requirement of a new function that `delta` is about to build is recorded this way, at any level",
-            "Leave `level` in `plan.md` as it is"))
+            "With a yes, write it as `pendiente` and go back to `delta`."))
 
     def test_a_new_function_never_closes_short(self):
         short = " ".join(self.closing.split("## The short way out")[1].split("## 1. ")[0].split())
@@ -198,6 +224,47 @@ class DeltaTests(unittest.TestCase):
         self.assertSays(first, (
             "**If a new function has no requirement**, propose it now",
             "The front stays open in `context/` until the user answers"))
+
+    def test_nothing_is_published_while_the_front_is_open(self):
+        close = " ".join(self.text.split("## 6. ")[1].split("## 7. ")[0].split())
+        self.assertSays(close, (
+            "**While the closing is pending, push nothing and open no pull request, also when the user asks for "
+            "it:** close first, and wait for any answer that the closing needs.",
+            "If they already know and prefer not to wait, do what they ask."))
+
+    def test_the_route_of_a_fix_names_every_skill(self):
+        row = next(line for line in self.text.splitlines() if line.startswith("| Something fails"))
+        self.assertEqual(re.findall(r"superpowers:([\w-]+)", row), [
+            "systematic-debugging", "test-driven-development", "requesting-code-review",
+            "receiving-code-review", "verification-before-completion"])
+        build = " ".join(self.text.split("## 4. ")[1].split("## 5. ")[0].split())
+        self.assertIn("Give each skill of the route its own step in your task list, with its name.", build)
+
+    def test_a_limit_found_at_the_closing_reaches_the_requirement(self):
+        closing = " ".join((SKILL / "references/closing.md").read_text(encoding="utf-8").split())
+        check = closing[closing.index("## 1. Check every criterion"):closing.index("## 2. Update the state")]
+        self.assertIn("A limit you would tell the user about, and that can break a criterion, makes it \"partly\": "
+                      "write it in the requirement, not only in the message.", check)
+
+    def test_a_paused_front_leaves_a_note(self):
+        pause = " ".join(self.text.split("### Pausing before the front is closed")[1].split("## 7. ")[0].split())
+        tidy = " ".join(self.closing.split("## 6. ")[1].split("## 7. ")[0].split())
+        self.assertSays(pause, (
+            "When the user stops a front that has started, write in `context/` what the next session needs, "
+            "before you answer.",
+            "If nothing has been built or decided yet, write nothing.",
+            "If it said `implementado` and one of its criteria fails, was not checked after the change, or depends "
+            "on an open question, it becomes `parcial`: otherwise it leaves the list of fronts.",
+            "Only closing makes it `implementado`.",
+            "Write there what the product does and lacks; the final check, the closing and the commit are work, "
+            "and go in step 3.",
+            "**A decision nobody has taken** goes there too, as an open question: `plan.md` is not published.",
+            "one line in `plan.md`, under `## En curso` (`## In progress`)",
+            "Replace the line that the front already had.",
+            "Name each step by what it does, not by a skill: whoever goes on may not have it.",
+            "Run the checker with `--write-index`."))
+        self.assertNotIn("superpowers:", pause)
+        self.assertIn("Delete the line of the front under `## En curso` in `plan.md`, if it was paused.", tidy)
 
     def test_the_description_covers_new_work_and_goes_first(self):
         meta = yaml.safe_load(self.text.split("---\n")[1])["description"]
