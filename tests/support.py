@@ -9,6 +9,8 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "alpha" / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
+from context_rules import git_environment
+
 CHECKER = SCRIPTS / "check_context.py"
 
 DEFAULT_VOCAB = """\
@@ -170,8 +172,9 @@ def codes(findings, level=None):
 def git(root, *args):
     command = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.test",
                "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args]
-    return subprocess.run(command, check=True, capture_output=True, text=True,
-                          encoding="utf-8").stdout.strip()
+    # A suite run from a hook must not act on this repository.
+    return subprocess.run(command, check=True, capture_output=True, text=True, encoding="utf-8",
+                          env=git_environment()).stdout.strip()
 
 
 def make_repo(tmp, files, name="repo"):

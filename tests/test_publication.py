@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import shutil
 import subprocess
 import tempfile
@@ -205,13 +206,22 @@ class CheckTests(PublicationCase):
         return git(self.root, "rev-parse", "HEAD")
 
     def test_symbolic_links_are_rejected(self):
-        for path in (f"context/{ADR}", "context/vocabulary.yaml"):
+        for path in (f"context/{ADR}", "context/vocabulary.yaml", "context/linked",
+                     "context/notes.txt"):
             with self.subTest(path):
                 self.context()
                 git(self.root, "rm", "-q", "--cached", "--ignore-unmatch", path)
                 (self.root / path).unlink(missing_ok=True)
                 error = self.fails(self.link(path))
                 self.assertIn(f"{path} is a symbolic link", str(error))
+
+    def test_project_folder_missing_from_the_commit(self):
+        old = self.context()
+        self.context(folder="apps/web/")
+        with self.assertRaises(PublicationError) as raised:
+            self.build(old, root=self.root / "apps" / "web")
+        self.assertIn("has no context/ folder", str(raised.exception))
+        self.assert_nothing_left()
 
     def test_unreadable_copy_is_reported_without_traceback(self):
         commit = self.context()
@@ -358,6 +368,67 @@ class CheckoutTests(PublicationCase):
         with checkout(self.root, commit):
             pass
         self.assertFalse(marker.exists())
+
+
+class HookEnvironmentTests(PublicationCase):
+    """Git gives its hooks variables that point every command at the user's checkout."""
+
+    def setUp(self):
+        super().setUp()
+        self.published = self.context()
+        self.write({"staged.txt": "new\n"})
+        git(self.root, "add", "staged.txt")
+        self.write({RF_PATH: doc(title="Sin confirmar")})
+        self.before = self.state()
+
+    def state(self):
+        return (git(self.root, "status", "--porcelain"), (self.root / "staged.txt").read_bytes(),
+                (self.root / RF_PATH).read_bytes())
+
+    def variables(self, **paths):
+        values = {name: str(path) for name, path in paths.items()}
+        # A destructive command obeys them: they must never leave the temporary folder.
+        for value in values.values():
+            self.assertTrue(Path(value).is_relative_to(self.tmp), value)
+        return values
+
+    def assert_untouched_and_published(self, variables):
+        payload = error = None
+        with mock.patch.dict(os.environ, variables):
+            try:
+                payload = self.build(self.published)
+            except PublicationError as raised:
+                error = raised
+        self.assertEqual(self.state(), self.before)
+        self.assertIsNone(error)
+        self.assertEqual(payload["documents"], [{"path": RF, "content": doc()}])
+
+    def test_git_dir_and_work_tree(self):
+        self.assert_untouched_and_published(
+            self.variables(GIT_DIR=self.root / ".git", GIT_WORK_TREE=self.root))
+
+    def test_git_dir_alone(self):
+        self.assert_untouched_and_published(self.variables(GIT_DIR=self.root / ".git"))
+
+    def test_git_index_file(self):
+        self.assert_untouched_and_published(
+            self.variables(GIT_INDEX_FILE=self.root / ".git" / "index"))
+
+    def test_no_reset_outside_the_copy(self):
+        hostile = {**os.environ, **self.variables(GIT_DIR=self.root / ".git",
+                                                   GIT_WORK_TREE=self.root)}
+        with mock.patch("publication.git_environment", return_value=hostile):
+            with self.assertRaises(PublicationError) as raised:
+                self.build(self.published)
+        self.assertEqual(self.state(), self.before)
+        self.assertIn("temporary copy", str(raised.exception))
+
+    def test_the_test_helper_ignores_them_too(self):
+        other = self.tmp / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        with mock.patch.dict(os.environ, self.variables(GIT_DIR=other / ".git")):
+            self.assertEqual(git(self.root, "rev-parse", "--git-dir"), ".git")
 
 
 if __name__ == "__main__":

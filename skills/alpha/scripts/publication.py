@@ -15,9 +15,10 @@ from typing import Iterator
 import yaml
 
 from context_model import ASSETS, Context, Finding, is_left_out, load_context, read_text
-from context_rules import redact, run_rules
+from context_rules import git_environment, redact, run_rules
 
-# A checkout that runs none of the project's code and keeps the files as Git has them.
+# A checkout that keeps the files as Git has them. With hooksPath and --no-checkout it runs no hook
+# kept in files and no post-checkout one; other hooks in the user's own configuration may still run.
 _PLAIN = ("-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-c", "core.fsmonitor=false",
           "-c", "core.sparseCheckout=false")
 # Windows keeps a file locked for a moment after a program closes it.
@@ -34,7 +35,7 @@ class PublicationError(Exception):
 
 def _run(root: Path, *args: str) -> subprocess.CompletedProcess:
     command = ["git", "-C", str(root), *args]
-    environment = {**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"}
+    environment = {**git_environment(), "GIT_LFS_SKIP_SMUDGE": "1"}
     try:
         return subprocess.run(command, capture_output=True, env=environment)
     except FileNotFoundError:
@@ -88,6 +89,9 @@ def checkout(project_root: Path, commit: str) -> Iterator[Path]:
         # out, so the files are written afterwards.
         _git(project_root, *plain, "worktree", "add", "--no-checkout", "--detach", str(copy),
              commit)
+        # The reset overwrites files: never without proof that it acts on the copy.
+        if not os.path.samefile(_line(copy, "rev-parse", "--show-toplevel"), copy):
+            raise PublicationError("Git does not see the temporary copy as its own checkout.")
         _git(copy, *plain, "reset", "--hard", "--quiet", "--no-recurse-submodules")
         yield copy / prefix
     finally:
@@ -132,17 +136,20 @@ def _reject_links(project_root: Path, commit: str) -> None:
     for entry in listed.decode("utf-8", errors="replace").split("\0"):
         details, _, path = entry.partition("\t")
         rel = path.removeprefix("context/")
-        if details.startswith("120000") and (
-                path in ("context", "context/vocabulary.yaml") or _is_document(rel)):
+        # Any link, folders included: what lies behind one would be left out without a word.
+        if details.startswith("120000") and not is_left_out(PurePosixPath(rel)):
             raise PublicationError(f"{path} is a symbolic link in commit {commit[:7]}; "
                                    "put the file itself there.")
 
 
 def _check(project_root: Path, commit: str) -> tuple[Context, list[Finding]]:
-    _reject_links(project_root, commit)
     folder = project_root / "context"
+    missing = f"Commit {commit[:7]} has no context/ folder."
+    if not project_root.is_dir():  # The project's own folder is newer than the commit.
+        raise PublicationError(missing)
+    _reject_links(project_root, commit)
     if not folder.is_dir():
-        raise PublicationError(f"Commit {commit[:7]} has no context/ folder.")
+        raise PublicationError(missing)
     context = load_context(folder)
     findings = run_rules(context, project_root)
     errors = sum(f.level == "error" for f in findings)

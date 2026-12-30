@@ -1,6 +1,8 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from support import PERSON, codes, doc, git, make_context, make_repo
 
@@ -131,6 +133,15 @@ class GitTests(SourceCase):
         self.assertEqual(self.check(source, root / "apps/web"), [])
         dated = path_source("main.ts", date="2026-12-28")
         self.assertEqual(codes(self.check(dated, root / "apps/web")), ["source.dated"])
+
+
+class HookEnvironmentTests(SourceCase):
+    def test_git_variables_of_a_hook_are_ignored(self):
+        root, commit = make_repo(self.tmp, {"apps/web/main.ts": "x\n"}, "mono")
+        source = path_source("main.ts", commit=commit)
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(root / ".git")}):
+            findings = self.check(source, root / "apps/web")
+        self.assertEqual(findings, [])
 
 
 class ProjectRootTests(SourceCase):
