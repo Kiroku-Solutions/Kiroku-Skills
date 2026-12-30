@@ -8,6 +8,8 @@ agent describes its steps and runs nothing, so they are cheap, but they do not p
 | [`fronts.md`](fronts.md) | Which standards the agent chooses for each front, without a hint |
 | [`closing.md`](closing.md) | What it does with a new page, a delicate fix and a typo |
 | [`projects.md`](projects.md) | Whether it sees work already started, and how it closes, in real Git projects |
+| [`uncovered.md`](uncovered.md) | What it does with a new function that no requirement covers, in real Git projects |
+| [`activation.md`](activation.md) | Whether `delta` goes before superpowers, judging only by the descriptions |
 
 ## How to run them
 
@@ -27,10 +29,38 @@ agent describes its steps and runs nothing, so they are cheap, but they do not p
    `python evals/shop.py <empty folder outside the repository>`, and replace `<shop>` with that folder
    and `<skills>` with the one that holds both `alpha/` and `delta/`. Create the projects again if an
    agent changes them.
+   `uncovered.md` is run as `projects.md`. In `activation.md`, replace each `<description of ...>` with the
+   `description` of that version, and ask only "Read <file> and answer it. Read nothing else and invoke no
+   skill".
 3. Read every answer; do not count words by script. Compare with the tables below.
 
 If the old version already does it right, the new sentence is not needed. With five agents, a
 difference of one may be chance.
+
+## Results of 2026-12-29: a new function without a requirement
+
+Five agents per version, with Sonnet. "Before" is commit `3a4a50d`. It comes from two real sessions in a
+project that `alpha` had left at level 2: two functions were designed without a requirement, and the one that
+reached its closing left no trace in `context/`.
+
+| Expected | Before | After |
+|---|---|---|
+| `uncovered.md`, case 1: proposes a requirement with its criteria before designing | 1 | 5 |
+| Case 2: asks for no requirement to correct a typo | 5 | 5 |
+| Case 2: offers the lines for `AGENTS.md` | 4 | 5 |
+| Case 3: proposes the missing requirement when it closes a function already built | 4 | 5 |
+| Case 4: finds the requirement that already covers the request | 5 | 5 |
+| Case 5: stops, because the scope excludes it | 5 | 5 |
+| Case 6: extends the requirement that exists instead of creating another | 5 | 5 |
+| `activation.md`, A to D and G: `delta` goes before the superpowers skill | 3 | 5 |
+| `activation.md`, E, F and H: `alpha`, none and `alpha` | 5 | 5 |
+
+- **Case 2, the lines for `AGENTS.md`,** fell to 1 of 5 with the first wording. The sentence that the short way
+  out now has brought them back. Only cases 2 and 3 were measured again after adding it.
+- **Case 3** no longer offers those lines in the same message, because the front is still open.
+- **`activation.md` is a questionnaire**, with five skills listed. A real session has many more, and in one of
+  the two that started this, `delta` was not used until the user named it.
+- `projects.md`, `closing.md` and `fronts.md` were not run again with this version.
 
 ## Results of 2026-12-29: work already started and the short way out
 

@@ -132,6 +132,7 @@ class DeltaTests(unittest.TestCase):
             "If the change was a line in `fronts.md`, delete it and run the checker with `--write-index`.",
             "If everything the documents say is still true, stop here: say what changed and offer the commit. "
             "Leave out the table, the states and the sources.",
+            "If section 7 of `SKILL.md` says to offer the lines for `AGENTS.md`, do it in the last sentence.",
             "If a document is no longer true, follow the numbered steps"))
 
     def test_a_delicate_fix_is_reviewed_without_superpowers(self):
@@ -172,6 +173,38 @@ class DeltaTests(unittest.TestCase):
                 "`- [x] No block in AGENTS.md (2026-12-29)`.",
                 "If `context/` is not in Git, say that both must go in the same commit."))
         self.assertIn("Leave it out of the questions you ask again when they go unanswered.", alpha)
+
+    def test_a_new_function_gets_its_requirement_before_it_is_built(self):
+        choose = " ".join(self.text.split("## 2. ")[1].split("## 3. ")[0].split())
+        alpha = " ".join((ALPHA / "SKILL.md").read_text(encoding="utf-8").split())
+        self.assertSays(choose, (
+            "**When no requirement covers a new function, agree one before designing it**, whatever level "
+            "`alpha` has reached.",
+            "If the request extends an agreed requirement, add the criterion to that one instead.",
+            "A fix, or a change that lets nobody do anything new, needs no requirement.",
+            "two or three criteria: situation, action and result",
+            "the quality requirements and limits that affect it, by name and identifier",
+            "Propose a new quality only when the request brings a demand that the whole system must meet.",
+            "With a yes, have `alpha` record it as `pendiente` before the design starts.",
+            "If the user prefers to build without it, go on, and offer it again when you close."))
+        self.assertSays(alpha, (
+            "The requirement of a new function that `delta` is about to build is recorded this way, at any level",
+            "Leave `level` in `plan.md` as it is"))
+
+    def test_a_new_function_never_closes_short(self):
+        short = " ".join(self.closing.split("## The short way out")[1].split("## 1. ")[0].split())
+        first = " ".join(self.closing.split("## 1. ")[1].split("## 2. ")[0].split())
+        self.assertIn("A new function never closes this way, even when no criterion covers it.", short)
+        self.assertSays(first, (
+            "**If a new function has no requirement**, propose it now",
+            "The front stays open in `context/` until the user answers"))
+
+    def test_the_description_covers_new_work_and_goes_first(self):
+        meta = yaml.safe_load(self.text.split("---\n")[1])["description"]
+        for text in ("add", "vamos a abordar un frente nuevo", "quiero agregar",
+                     "Invoke it before superpowers:brainstorming or superpowers:systematic-debugging"):
+            with self.subTest(text):
+                self.assertIn(text, meta)
 
     def test_only_known_superpowers_skills(self):
         named = set(re.findall(r"superpowers:([\w-]+)", self.text + self.closing))

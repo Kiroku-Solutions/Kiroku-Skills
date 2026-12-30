@@ -6,7 +6,8 @@ changes the **meaning** of a document needs the user's yes.
 ## The short way out
 
 For a change that touches nothing a criterion covers, such as a typo, a colour or a comment. A fix that
-makes a criterion true again, and any delicate fix, follow the numbered steps.
+makes a criterion true again, and any delicate fix, follow the numbered steps. A new function never closes
+this way, even when no criterion covers it.
 
 1. Run the test of the change. If it has none, say how you checked it.
 2. Search `context/` for the path of each file you touched, for the old text or value, and for what you
@@ -15,10 +16,16 @@ makes a criterion true again, and any delicate fix, follow the numbered steps.
    the only case that needs the checker.
 4. If everything the documents say is still true, stop here: say what changed and offer the commit.
    Leave out the table, the states and the sources.
+   If section 7 of `SKILL.md` says to offer the lines for `AGENTS.md`, do it in the last sentence.
 
 If a document is no longer true, follow the numbered steps, in order, as for any other change.
 
 ## 1. Check every criterion
+
+**If a new function has no requirement**, propose it now, as section 2 of `SKILL.md` says, with the
+criteria of the approved design. Check them and show the table in that same message. The front stays open
+in `context/` until the user answers: with a yes, `alpha` records it and you follow the next steps; with a
+no, say that only the design describes it.
 
 List the criteria of the requirement **and those of the stories that detail it**, which name it in
 `related`. When a story serves several requirements, count only its criteria about this one. Run the
