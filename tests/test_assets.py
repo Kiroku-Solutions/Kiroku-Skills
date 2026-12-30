@@ -198,13 +198,19 @@ class ConsolidateTests(unittest.TestCase):
         for text in ("The new `AGENTS.md`, if it changes, and each rule that needs a yes of its own",
                      "git show 51d67e5:./docs/orders.md", "Delete only what that command accepts",
                      "For `changed`, the commit holds an older version: cite it as if it had no copy",
+                     "Leave it out if a tool generates the file or `plan.md` says that there is no block",
                      "`context/superpowers/`"):
             with self.subTest(text):
                 self.assertIn(text, self.guide)
 
     def test_agents_block_is_offered_from_the_first_document(self):
-        for expected in ("as soon as the first document is saved", "When you continue a context",
-                         "Create `AGENTS.md` with only the block", "it would reveal private knowledge"):
+        for expected in ("Offer it once, in the last sentence of your message, as soon as the first document is "
+                         "saved.",
+                         "When you continue a context whose `AGENTS.md` does not have the `## Project context` "
+                         "section, offer it in your first message.",
+                         "Create `AGENTS.md` with only the block, or add it at the end of the one that exists and "
+                         "leave the rest as it is.",
+                         "nor when the context is outside the repository: it would reveal private knowledge."):
             with self.subTest(expected):
                 self.assertIn(expected, self.skill)
         self.assertNotIn("When the user finishes, offer", self.skill)

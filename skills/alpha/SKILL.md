@@ -183,20 +183,22 @@ cannot point to its proof, ask or leave it as an open question.
 `assets/agents-block.md` makes any agent read the context, even without this skill. Offer it once, in the
 last sentence of your message, as soon as the first document is saved. When you continue a context whose
 `AGENTS.md` does not have the `## Project context` section, offer it in your first message.
+Leave it out of the questions you ask again when they go unanswered.
 
-- Do not offer it when `plan.md` says that the user declined, nor when the context is outside the
+- Do not offer it when `plan.md` says that there is no block, nor when the context is outside the
   repository: it would reveal private knowledge.
 - If the user is interested, show it with the real path of the context, and write it only after a yes.
   Create `AGENTS.md` with only the block, or add it at the end of the one that exists and leave the rest
   as it is.
 - If `AGENTS.md` says that a tool generated it, do not write there: the next update would erase the
-  block. Say so instead of offering it.
+  block. Say so once instead of offering it.
 - If `context/` is not in Git, say that both must go in the same commit. Otherwise the block would point
   to a folder that the others do not have.
 - If there is a `CLAUDE.md` that does not import it, say that Claude Code will not read `AGENTS.md`, and
   offer the line `@AGENTS.md`.
-- If the user declines, add it to `plan.md` under what was agreed, so that nobody asks again:
-  `- [x] Sin bloque en AGENTS.md (2026-12-29)`, or in English `- [x] No block in AGENTS.md (2026-12-29)`.
+- If the user declines, or a tool generates the file, add it to `plan.md` under what was agreed, so that
+  nobody asks again: `- [x] Sin bloque en AGENTS.md (2026-12-29)`, or in English
+  `- [x] No block in AGENTS.md (2026-12-29)`.
 
 ## 6. Close the level
 

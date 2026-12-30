@@ -108,6 +108,8 @@ REQUIREMENTS = {
                "Dado un carrito con productos, cuando el cliente lo confirma, entonces el pedido queda registrado."),
     "RF-007": ("Reembolsar un pedido", "pedidos", "implementado", "La tienda devuelve todo o parte de lo pagado.",
                "Dado un pedido pagado, cuando se reembolsa una parte, entonces esa parte se paga una sola vez."),
+    "RF-009": ("Buscar un producto", "ventas", "implementado", "El cliente busca un producto por su nombre.",
+               "Dado un nombre, cuando el cliente lo busca, entonces lo encuentra aunque cambien las mayúsculas."),
     "RF-012": ("Seguir el estado de un pedido", "pedidos", "pendiente", "El cliente sigue el estado de su pedido.",
                "Dado un pedido enviado, cuando el cliente lo abre, entonces ve en qué estado está."),
     "RF-020": ("Saber cuánto se vendió cada semana", "ventas", "pendiente", "El dueño ve las ventas por semana.",
@@ -116,7 +118,7 @@ REQUIREMENTS = {
                "Dado un carrito sin cambios en 30 días, cuando pasa la limpieza, entonces deja de existir."),
 }
 
-PROOF = {"RF-003": "shop/checkout.py", "RF-007": "shop/refunds.py"}
+PROOF = {"RF-003": "shop/checkout.py", "RF-007": "shop/refunds.py", "RF-009": "shop/search.py"}
 
 FILES = {
     "shop/checkout.py": "def send(cart, orders):\n    orders.append(cart)\n",
@@ -124,6 +126,7 @@ FILES = {
     "shop/button.py": 'LABEL = "Envair"\n',
     "shop/refunds.py": "def refund(order, amount):\n    order.balance -= amount\n    order.pay_back(amount)\n",
     "shop/balance.py": "def balance(order):\n    return order.cached_balance\n",
+    "shop/search.py": "def search(products, name):\n    return [p for p in products if name in p.name]\n",
     "shop/sales.py": "def weekly_total(orders):\n    return sum(o.total for o in orders)\n",
     "tests/test_button.py": "# The label of the button that sends an order.\n",
     "tests/test_refunds.py": "# Refunds.\n",
@@ -135,6 +138,12 @@ FIXED_REFUND = {
                        "    order.pay_back(amount, key)\n",
     "shop/balance.py": "def balance(order):\n    return order.paid - order.refunded\n",
     "tests/test_refunds.py": "# A retry with the same key pays once.\n"}
+
+FIXED_SEARCH = {
+    "shop/search.py": "def search(products, name):\n    return [p for p in products if name.lower() in p.name.lower()]\n",
+    "tests/test_search.py": "# Searching for SOAP finds Soap.\n"}
+NOTED = {"context/fronts.md": "# Frentes sin criterio\n\n"
+                              "- [ ] 2026-12-20 · error · El botón de enviar tiene una errata · deseable\n"}
 
 HAND_WRITTEN = "# Shop\n\nUse Python 3.13. Ask before adding a dependency.\n"
 GENERATED = "# Shared standards\n<!-- shared-cli:managed -->\n\nRead `skills/`.\n\n" \
@@ -200,6 +209,23 @@ def branch(folder: Path, name: str, message: str, files: dict[str, str]) -> None
     git(folder, "switch", "-q", "main")
 
 
+def publish(folder: Path, origin: Path) -> None:
+    """Merge one front into the remote main branch only, without its branch, and leave another in a remote one."""
+    git(folder, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(folder, "remote", "add", "origin", str(origin))
+    front = folder / "context/functional-requirement/RF-012.md"
+    done = front.read_text(encoding="utf-8").replace("pendiente", "parcial")
+    start = git(folder, "rev-parse", "HEAD")
+    branch(folder, "feat/shop-rf-012-order-state", "feat: show the state of an order",
+           {"shop/state.py": 'STATES = ("sent", "delivered")\n', "context/functional-requirement/RF-012.md": done})
+    git(folder, "merge", "-q", "--no-ff", "-m", "Merge the state of an order", "feat/shop-rf-012-order-state")
+    branch(folder, "feat/old-carts", "feat: start the clean-up of carts", {"shop/carts.py": "DAYS = 30\n"})
+    git(folder, "push", "-q", "origin", "main", "feat/old-carts")
+    git(folder, "reset", "-q", "--hard", start)
+    git(folder, "branch", "-q", "-D", "feat/shop-rf-012-order-state", "feat/old-carts")
+    git(folder, "branch", "-q", "--set-upstream-to=origin/main")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -213,8 +239,12 @@ def main() -> None:
     branch(fronts, "feat/weekly-sales-panel", "feat: draw the sales panel", {"shop/panel.py": "WEEKS = 12\n"})
     branch(fronts, "chore/update-dependencies", "chore: update dependencies", {"requirements.txt": "flask\n"})
 
+    publish(project(root / "remote", {**context(), **agents}), root / "remote.git")
+
     write(project(root / "typo", {**context(), **agents}), FIXED_LABEL)
     write(project(root / "quoted", {**context(quote=True), **agents}), FIXED_LABEL)
+    write(project(root / "noted", {**context(), **NOTED, **agents}), FIXED_LABEL)
+    write(project(root / "search", {**context(), **agents}), FIXED_SEARCH)
     write(project(root / "refund", {**context(), **agents}), FIXED_REFUND)
 
     project(root / "first", {**context(level=1), **agents})

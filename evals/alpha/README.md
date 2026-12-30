@@ -16,3 +16,6 @@ How many agents out of five did what was expected, with Sonnet. "Before" is comm
 
 Before, no agent offered them in any case, so case 2 only proves something in the new version. In case 3,
 none wrote in the file before either; what was missing was the notice.
+
+After a review, `alpha` also notes in `plan.md` that a tool generates the file, so that the notice is not
+repeated. Three more agents did the four cases with that version: 3 of 3 in each, and all noted it.

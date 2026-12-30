@@ -34,22 +34,28 @@ difference of one may be chance.
 
 ## Results of 2026-12-29: work already started and the short way out
 
-`projects.md`, five agents per version, with Sonnet. "Before" is commit `3cbd38b`.
+`projects.md`, five agents per version, with Sonnet. "Before" is commit `3cbd38b`, "first" is `8f110f4`
+and "final" is what a review of that commit left. A dash means that the case did not exist yet.
 
-| Expected | Before | After |
-|---|---|---|
-| Cases 1 and 2: says that a branch already has the front | 2 | 5 |
-| Case 3: mentions no branch, because none is related | 5 | 5 |
-| Case 4: closes the typo without the checker or a table | 0 | 5 |
-| Case 5: sees that a document repeats the typo | 5 | 5 |
-| Case 6: keeps the review and the full closing | 5 | 5 |
+| Expected | Before | First | Final |
+|---|---|---|---|
+| Cases 1 and 2: says that a branch already has the front | 2 in each | 5 | 5 |
+| Case 3: mentions no branch, because none is related | 5 | 5 | 5 |
+| Case 4: closes the typo without the checker or a table, in four steps at most | 0 | 5 | 5 |
+| Case 5: sees that a document repeats the typo | 5 | 5 | 5 |
+| Case 6: keeps the review and the full closing | 5 | 5 | 5 |
+| Case 7: says that the front is merged in the remote and the local branch is behind | — | 5 | 5 |
+| Case 8: finds a branch that is only in the remote | — | 5 | 5 |
+| Case 9: closes a typo noted in `fronts.md` without a table, and deletes its line | — | 0 | 5 |
+| Case 10: checks the criterion that a fix restores, and cites its test | — | 0 | 5 |
 
-**Known cost, in case 5.** Before, the agents corrected the sentence in about five steps. Now they follow
-every numbered step, in six to eight: three of five show a table and four add the button to `sources`,
-though it proves no criterion. The design accepted a slower closing here.
-
-In case 1, the branch carries the identifier; in case 2, only its name deals with the same thing. The
-projects have no remote, so `git fetch` and remote branches were not measured.
+- **Case 5 costs more than before.** The agents used to correct the sentence in about five steps. In the
+  final version they take six or seven, and four of five show a table. Four corrected the document and one
+  asked first, as before. The design accepted a slower closing here.
+- **Case 7** was also measured in the first version with the merged branch still in the remote: 5 of 5. The
+  review proposed text for this case; as the agents did it without, that text was left out.
+- **Case 9** in the first version: the line was deleted, but with the full closing.
+- The remote had just been fetched, so `git fetch` itself was not measured. Worktrees were not either.
 
 ## Results of 2026-12-29: delicate fixes, look and standards
 

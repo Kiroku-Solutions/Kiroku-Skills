@@ -23,6 +23,12 @@ class DeltaTests(unittest.TestCase):
         self.text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
         self.closing = (SKILL / "references/closing.md").read_text(encoding="utf-8")
 
+    def assertSays(self, text, sentences):
+        # Whole instructions: a fragment would survive a change of its meaning.
+        for sentence in sentences:
+            with self.subTest(sentence):
+                self.assertIn(sentence, text)
+
     def test_frontmatter(self):
         meta = yaml.safe_load(self.text.split("---\n")[1])
         self.assertEqual(set(meta), {"name", "description"})
@@ -117,38 +123,55 @@ class DeltaTests(unittest.TestCase):
     def test_a_change_that_alters_nothing_closes_short(self):
         self.assertLess(self.closing.index("## The short way out"), self.closing.index("## 1. "))
         short = " ".join(self.closing.split("## The short way out")[1].split("## 1. ")[0].split())
-        for text in ("alters no criterion", "everything the documents say is still true",
-                     "Leave out the table, the states, the sources and the checker",
-                     "A delicate fix always follows the numbered steps",
-                     "If a document is no longer true, follow the numbered steps"):
-            with self.subTest(text):
-                self.assertIn(text, short)
+        self.assertSays(short, (
+            "For a change that touches nothing a criterion covers, such as a typo, a colour or a comment.",
+            "A fix that makes a criterion true again, and any delicate fix, follow the numbered steps.",
+            "Run the test of the change. If it has none, say how you checked it.",
+            "Search `context/` for the path of each file you touched, for the old text or value, and for what "
+            "you changed by its name.",
+            "If the change was a line in `fronts.md`, delete it and run the checker with `--write-index`.",
+            "If everything the documents say is still true, stop here: say what changed and offer the commit. "
+            "Leave out the table, the states and the sources.",
+            "If a document is no longer true, follow the numbered steps"))
 
     def test_a_delicate_fix_is_reviewed_without_superpowers(self):
         row = next(line for line in self.text.splitlines() if line.startswith("| superpowers |"))
-        self.assertIn("A delicate fix is still reviewed", row)
+        self.assertIn("A delicate fix is still reviewed, as section 4 says.", row)
 
     def test_work_already_started_is_a_warning(self):
         choose = " ".join(self.text.split("## 2. ")[1].split("## 3. ")[0].split())
         commits = " ".join(self.text.split("**Commits.**")[1].split("**Who wins:**")[0].split())
         outside = " ".join(self.text.split("## 7. ")[1].split("## 8. ")[0].split())
-        for text in ("also when the user named the front", "`git worktree list`", "local and remote",
-                     "clearly deals with the same thing", "It is a warning, not a lock",
-                     "If it is the branch you are on, go on without asking"):
-            with self.subTest(text):
-                self.assertIn(text, choose)
-        self.assertIn("includes the identifier", commits)
-        self.assertIn("the message of the first commit", commits)
+        self.assertSays(choose, (
+            "**Look first for work already started**, also when the user named the front",
+            "If there is a remote, run `git fetch` first; if it fails, go on and say that you could not check it.",
+            "`git worktree list`", "`git branch -a --no-merged <main>`",
+            "carries its identifier, in the name or in the message of a commit", "clearly deals with the same thing",
+            "Say which branch it is and the date of its last commit, and ask whether to go on there or choose "
+            "another front.",
+            "It is a warning, not a lock", "If it is the branch you are on, go on without asking.",
+            "If there is none, do not mention it.",
+            "Without Git or without commits, skip all this."))
+        self.assertSays(commits, (
+            "Its name follows the project's custom and includes the identifier",
+            "If a tool chooses the name, put the identifier in the message of the first commit."))
         self.assertIn("leave identifiers out of the code, the tests, the branches and the commits", outside)
 
-    def test_a_refusal_of_the_agents_lines_is_remembered(self):
-        alpha = " ".join((ALPHA / "SKILL.md").read_text(encoding="utf-8").split())
+    def test_the_agents_lines_are_written_only_when_they_should(self):
+        alpha = (ALPHA / "SKILL.md").read_text(encoding="utf-8").split("### The lines for `AGENTS.md`")[1]
+        alpha = " ".join(alpha.split("## 6. ")[0].split())
         delta = " ".join(self.text.split("## 7. ")[1].split("## 8. ")[0].split())
-        for name, text in (("alpha", alpha), ("delta", delta)):
-            for expected in ("- [x] Sin bloque en AGENTS.md (2026-12-29)", "- [x] No block in AGENTS.md (2026-12-29)",
-                             "a tool generated it", "the same commit"):
-                with self.subTest(name, expected=expected):
-                    self.assertIn(expected, text)
+        for text in (alpha, delta):
+            self.assertSays(text, (
+                "it only after a yes",
+                "Do not offer it when `plan.md` says that there is no block",
+                "If `AGENTS.md` says that a tool generated it, do not write there: the next update would erase "
+                "the block. Say so once instead of offering it.",
+                "If the user declines, or a tool generates the file, add it to `plan.md` under what was agreed, "
+                "so that nobody asks again: `- [x] Sin bloque en AGENTS.md (2026-12-29)`, or in English "
+                "`- [x] No block in AGENTS.md (2026-12-29)`.",
+                "If `context/` is not in Git, say that both must go in the same commit."))
+        self.assertIn("Leave it out of the questions you ask again when they go unanswered.", alpha)
 
     def test_only_known_superpowers_skills(self):
         named = set(re.findall(r"superpowers:([\w-]+)", self.text + self.closing))
