@@ -162,8 +162,8 @@ class DeltaTests(unittest.TestCase):
             "If there is none, do not mention it.",
             "Without Git or without commits, skip all this."))
         self.assertSays(commits, (
-            "Its name follows the project's custom and includes the identifier",
-            "If a tool chooses the name, put the identifier in the message of the first commit."))
+            "Name it after the task, following the project's custom and without the identifier",
+            "Put the identifier in the message of the first commit"))
         self.assertIn("leave identifiers out of the code, the tests, the branches and the commits", outside)
 
     def test_the_agents_lines_are_written_only_when_they_should(self):

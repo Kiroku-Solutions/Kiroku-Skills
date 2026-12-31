@@ -190,9 +190,9 @@ review that reads the differences in the working folder. Create no branch then, 
 commits it isolates nothing. A fix or a small change has no such approval, so leave it uncommitted
 and offer the commit when you close.
 
-**The branch tells others that the front is taken.** Its name follows the project's custom and includes
-the identifier, such as `feat/shop-rf-012-order-state`. If a tool chooses the name, put the identifier in
-the message of the first commit.
+**The branch tells others that the front is taken.** Name it after the task, following the project's
+custom and without the identifier: `feat/order-state`, not `feat/shop-rf-012-order-state`. Put the
+identifier in the message of the first commit, so that other sessions can find the front by it.
 
 **Who wins:** the user and the rules of the project, then this skill, then superpowers for the
 process and the standards for the code. If the project forbids subagents, do not use them.
@@ -247,7 +247,7 @@ yet, write nothing.
    `## Por desarrollar`. Replace the line that the front already had.
 
    ```markdown
-   - 2026-12-29 · SHOP-RF-005 · `fix/shop-rf-005-stock`, sin commit · hecho: arreglo y revisión · falta: decidir qué pasa sin existencias, verificación final, cierre y commit
+   - 2026-12-29 · SHOP-RF-005 · `fix/stock`, sin commit · hecho: arreglo y revisión · falta: decidir qué pasa sin existencias, verificación final, cierre y commit
    ```
 
    Date, front, branch and whether anything is uncommitted, what is done and what is left, in order. Name each
